@@ -2,8 +2,9 @@ package provider
 
 // Unit tests: the provider, through the Terraform CLI, against fakeAPI.
 // They need a terraform binary (on PATH, or TF_ACC_TERRAFORM_PATH) and
-// nothing else. The acceptance suite against a real control plane and cell
-// is acceptance_test.go.
+// nothing else. Each has a fakeAPI and a working directory of its own, so
+// they run at the same time. The acceptance suite against a real control
+// plane and cell is acceptance_test.go.
 
 import (
 	"context"
@@ -105,6 +106,7 @@ func workspaceID(s *terraform.State) string {
 }
 
 func TestTheTeamExampleLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newFakeAPI(t)
 	var wsID string
 	resource.UnitTest(t, resource.TestCase{
@@ -264,6 +266,7 @@ func TestTheTeamExampleLifecycle(t *testing.T) {
 // writes the scope as it runs has nothing to do, and destroying the config
 // leaves the workspace and everything Terraform didn't make.
 func TestImportingTheSignUpWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newFakeAPI(t)
 	ws := f.seed(orgA, "acme", "Acme")
 	cfg := providerBlock(f, tokenA) + fmt.Sprintf(`
@@ -349,6 +352,7 @@ removed {
 }
 
 func TestACredentialForAnotherOrgIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newFakeAPI(t)
 	ws := f.seed(orgA, "acme", "Acme")
 	scope := func(token string) string {
@@ -409,6 +413,7 @@ resource "openconduit_secret" "s" {
 }
 
 func TestRetriesAndConflicts(t *testing.T) {
+	t.Parallel()
 	f := newFakeAPI(t)
 	// Rate limited once on create, the cell asleep twice on a config read,
 	// unreachable once on an apply.
@@ -517,6 +522,7 @@ resource "openconduit_scope" "s" {
 }
 
 func TestRefusalsAreClear(t *testing.T) {
+	t.Parallel()
 	f := newFakeAPI(t)
 	ws := f.seed(orgA, "acme", "Acme")
 	f.limit = 1
@@ -587,8 +593,10 @@ resource "openconduit_secret" "s" {
 }
 
 func TestDataSources(t *testing.T) {
+	t.Parallel()
 	f := newFakeAPI(t)
 	ws := f.seed(orgA, "acme", "Acme")
+	ws.FormerSlugs = []string{"acme-1a2b3c4d"}
 	f.seed(orgB, "other", "Other")
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories(),
@@ -596,6 +604,7 @@ func TestDataSources(t *testing.T) {
 			Config: providerBlock(f, tokenA) + fmt.Sprintf(`
 data "openconduit_workspaces" "all" {}
 data "openconduit_workspace" "by_slug" { slug = "acme" }
+data "openconduit_workspace" "by_former_slug" { slug = "acme-1a2b3c4d" }
 data "openconduit_workspace_config" "c" { workspace_id = %q }
 output "scopes" { value = join(",", [for s in jsondecode(data.openconduit_workspace_config.c.config_json).scopes : s.id]) }
 `, ws.ID),
@@ -603,6 +612,8 @@ output "scopes" { value = join(",", [for s in jsondecode(data.openconduit_worksp
 				resource.TestCheckResourceAttr("data.openconduit_workspaces.all", "org_id", orgA),
 				resource.TestCheckResourceAttr("data.openconduit_workspaces.all", "workspaces.#", "1"),
 				resource.TestCheckResourceAttr("data.openconduit_workspace.by_slug", "id", ws.ID),
+				resource.TestCheckResourceAttr("data.openconduit_workspace.by_former_slug", "id", ws.ID),
+				resource.TestCheckResourceAttr("data.openconduit_workspace.by_former_slug", "slug", "acme"),
 				resource.TestCheckResourceAttr("data.openconduit_workspace_config.c", "generation", "1"),
 				resource.TestCheckOutput("scopes", "workspace"),
 			),

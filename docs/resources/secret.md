@@ -3,12 +3,12 @@
 page_title: "openconduit_secret Resource - Open Conduit Cloud"
 subcategory: ""
 description: |-
-  A secret in a workspace's secret store, referenced from config as stored:<name> (the reference attribute). Its value is write-only: Terraform sends it and never stores it in the plan or state, and the API never returns it. So Terraform can't see a value changed outside it: change value_wo_version to send value_wo again. Needs Terraform 1.11 or later.
+  A secret in a workspace's secret store, referenced from config as stored:<name> or by its reference attribute. Its value is write-only: Terraform sends it and never stores it in the plan or state, and the API never returns it. So Terraform can't see a value changed outside it: change value_wo_version to send value_wo again. Needs Terraform 1.11 or later.
 ---
 
 # openconduit_secret (Resource)
 
-A secret in a workspace's secret store, referenced from config as `stored:<name>` (the `reference` attribute). Its value is write-only: Terraform sends it and never stores it in the plan or state, and the API never returns it. So Terraform can't see a value changed outside it: change `value_wo_version` to send `value_wo` again. Needs Terraform 1.11 or later.
+A secret in a workspace's secret store, referenced from config as `stored:<name>` or by its `reference` attribute. Its value is write-only: Terraform sends it and never stores it in the plan or state, and the API never returns it. So Terraform can't see a value changed outside it: change `value_wo_version` to send `value_wo` again. Needs Terraform 1.11 or later.
 
 ## Example Usage
 
@@ -46,7 +46,7 @@ resource "openconduit_secret" "openrouter" {
 ### Read-Only
 
 - `id` (String) `<workspace_id>/<name>`.
-- `reference` (String) How config refers to it: `stored:<name>`.
+- `reference` (String) How config can refer to it, as the workspace's store names it. Config takes `stored:<name>` too.
 - `store` (String) The secret store it's kept in.
 
 ## Import

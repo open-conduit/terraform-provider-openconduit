@@ -42,7 +42,7 @@ resource "openconduit_workspace" "staging" {
 - `id` (String) The workspace's id, a UUID that never changes.
 - `org_id` (String) The org it belongs to: the credential's.
 - `plan` (String) Its billing plan. Billing is the dashboard's.
-- `slug` (String) Its subdomain label. It never changes.
+- `slug` (String) Its subdomain label. It can be changed in the dashboard; `id` never changes.
 - `status` (String) `waitlisted`, `starting`, `ready`, `failed` or `stopping`. An asleep workspace is `ready`.
 
 <a id="nestedatt--timeouts"></a>

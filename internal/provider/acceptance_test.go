@@ -3,14 +3,14 @@ package provider
 // The acceptance suite: the examples, with the Terraform CLI, against a real
 // control plane and cell. In Open Conduit's own repository,
 // app-api's src/api/terraform.test.ts starts both and runs this with
-// OC_TF_ACC set; live, the owner runs it against the hosted API.
+// OC_TF_ACC set; live, that repository's live-suites workflow runs it against
+// the hosted API.
 //
 // It needs TF_ACC, TF_ACC_PROVIDER_NAMESPACE=open-conduit, OC_API_URL,
 // OC_API_TOKEN (an org-wide admin credential), OC_TF_ACC_WORKSPACE (a
 // workspace of that org with a running cell, such as the sign-up one),
-// OC_TF_ACC_STRANGER_TOKEN and OC_TF_ACC_STRANGER_WORKSPACE (another org's),
-// and TF_VAR_openrouter_key and TF_VAR_github_token (any values: they're
-// only stored).
+// OC_TF_ACC_STRANGER_TOKEN (another org's), and TF_VAR_openrouter_key and
+// TF_VAR_github_token (any values: they're only stored).
 
 import (
 	"context"
@@ -257,8 +257,9 @@ func TestAccTeamExample(t *testing.T) {
 			{
 				ConfigDirectory: dir, ConfigVariables: vars, ProtoV6ProviderFactories: accFactories(),
 				Check: resource.ComposeTestCheckFunc(
-					// `stored:` hosted; the local cell's store is files.
-					resource.TestMatchResourceAttr("openconduit_secret.openrouter", "reference", regexp.MustCompile(`^[a-z-]+:platform-openrouter$`)),
+					// `aws-sm:oc/t/<workspace>/<name>` hosted; the local cell's
+					// store is files.
+					resource.TestMatchResourceAttr("openconduit_secret.openrouter", "reference", regexp.MustCompile(`^[a-z-]+:([^:]+/)?platform-openrouter$`)),
 					resource.TestCheckNoResourceAttr("openconduit_secret.openrouter", "value_wo"),
 					leaksNothing(secret),
 					resource.TestCheckResourceAttr("openconduit_connection.github", "id", wsID+"/platform-github"),
@@ -340,7 +341,7 @@ func TestAccTeamExample(t *testing.T) {
 // Another org's credential is refused: it can't read, import or take over
 // this org's resources, and a 404 it gets is never read as "deleted".
 func TestAccCrossTenant(t *testing.T) {
-	env := accEnv(t, EnvToken, "OC_TF_ACC_WORKSPACE", "OC_TF_ACC_STRANGER_TOKEN", "OC_TF_ACC_STRANGER_WORKSPACE")
+	env := accEnv(t, EnvToken, "OC_TF_ACC_WORKSPACE", "OC_TF_ACC_STRANGER_TOKEN")
 	own, stranger := env[EnvToken], env["OC_TF_ACC_STRANGER_TOKEN"]
 	wsID := env["OC_TF_ACC_WORKSPACE"]
 	t.Cleanup(func() { _ = os.Setenv(EnvToken, own) })

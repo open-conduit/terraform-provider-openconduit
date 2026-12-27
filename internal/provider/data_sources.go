@@ -61,7 +61,7 @@ func (s *workspaceDataSource) Metadata(_ context.Context, req datasource.Metadat
 func (s *workspaceDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	attrs := map[string]schema.Attribute{
 		"id":   schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "The workspace's id. Give this or `slug`."},
-		"slug": schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "The workspace's slug (its subdomain). Give this or `id`."},
+		"slug": schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "The workspace's slug (its subdomain), or one it had before. Give this or `id`, which never changes."},
 	}
 	for k, v := range workspaceAttrs {
 		attrs[k] = schema.StringAttribute{Computed: true, MarkdownDescription: v}
@@ -98,17 +98,17 @@ func (s *workspaceDataSource) Read(ctx context.Context, req datasource.ReadReque
 			resp.Diagnostics.AddError("Couldn't list workspaces", explain(err))
 			return
 		}
-		found := false
-		for _, w := range list.Workspaces {
-			if w.Slug == m.Slug.ValueString() {
-				m.set(w)
-				found = true
-			}
-		}
+		asked := m.Slug.ValueString()
+		w, found := list.BySlug(asked)
 		if !found {
-			resp.Diagnostics.AddError("No such workspace", fmt.Sprintf("No workspace this credential can see has the slug %q.", m.Slug.ValueString()))
+			resp.Diagnostics.AddError("No such workspace", fmt.Sprintf("No workspace this credential can see has the slug %q.", asked))
 			return
 		}
+		if w.Slug != asked {
+			resp.Diagnostics.AddAttributeWarning(path.Root("slug"), "The workspace's slug has changed",
+				fmt.Sprintf("%s is now %s. The old slug still finds it. Use the new one, or its id, %s, which never changes.", asked, w.Slug, w.ID))
+		}
+		m.set(w)
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }

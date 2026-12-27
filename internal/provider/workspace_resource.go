@@ -72,7 +72,7 @@ func (r *workspaceResource) Schema(ctx context.Context, _ resource.SchemaRequest
 			},
 			"slug": schema.StringAttribute{
 				Computed: true, PlanModifiers: keep,
-				MarkdownDescription: "Its subdomain label. It never changes.",
+				MarkdownDescription: "Its subdomain label. It can be changed in the dashboard; `id` never changes.",
 			},
 			"org_id": schema.StringAttribute{
 				Computed: true, PlanModifiers: keep,
@@ -313,17 +313,12 @@ func (r *workspaceResource) ImportState(ctx context.Context, req resource.Import
 			resp.Diagnostics.AddError("Couldn't list workspaces", explain(err))
 			return
 		}
-		found := ""
-		for _, w := range list.Workspaces {
-			if w.Slug == id {
-				found = w.ID
-			}
-		}
-		if found == "" {
+		w, found := list.BySlug(id)
+		if !found {
 			resp.Diagnostics.AddError("No such workspace", fmt.Sprintf("No workspace this credential can see has the id or slug %q.", id))
 			return
 		}
-		id = found
+		id = w.ID
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("deletion_protection"), true)...)
@@ -346,7 +341,7 @@ func (r *workspaceResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 		return
 	}
 	resp.Diagnostics.AddWarning("This destroys a workspace and everything in it",
-		fmt.Sprintf("Workspace %s (%s) and its cell will be destroyed: its config, secrets, Work and history. It can't be undone.", state.Name.ValueString(), state.ID.ValueString()))
+		fmt.Sprintf("Workspace %s (%s) and its cell will be destroyed: its config, secrets, Work and history. A subscription ends with it, and the rest of the period isn't refunded. It can't be undone.", state.Name.ValueString(), state.ID.ValueString()))
 }
 
 func explain(err error) string {
@@ -358,10 +353,10 @@ func explain(err error) string {
 	switch e.Code {
 	case "workspace_limit":
 		hint = " The org has as many workspaces as it may. Import the one you have (terraform import openconduit_workspace.<name> <id or slug>), or delete one first."
-	case "workspace_subscribed":
-		hint = " Cancel the subscription from the workspace's billing page in the dashboard first."
+	case "billing_unreachable":
+		hint = " The workspace's subscription couldn't be ended, so it wasn't deleted. Run destroy again in a minute."
 	case "forbidden":
-		hint = " The credential's role or workspaces don't allow this: making, renaming and deleting workspaces, applying config and writing secrets need an admin credential (making one needs it for every workspace)."
+		hint = " The credential's role or workspaces don't allow this: making, renaming and deleting workspaces, reading and applying config (as a plan does) and listing and writing secrets need an admin credential (making one needs it for every workspace)."
 	case "invalid_credential", "unauthenticated":
 		hint = " The credential is expired, revoked or wrong. Issue a new one and set OC_API_TOKEN."
 	case "generation_conflict":

@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 )
 
 // Workspace is getWorkspace's answer.
 type Workspace struct {
-	ID        string `json:"id"`
-	Slug      string `json:"slug"`
-	Name      string `json:"name"`
-	CreatedAt string `json:"createdAt"`
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	// FormerSlugs are the slugs it had before; each still finds it.
+	FormerSlugs []string `json:"formerSlugs"`
+	Name        string   `json:"name"`
+	CreatedAt   string   `json:"createdAt"`
 	// Status is waitlisted, starting, ready, failed or stopping (and, as
 	// v1 may add values, anything else).
 	Status   string    `json:"status"`
@@ -31,6 +34,21 @@ type Waitlist struct {
 type WorkspaceList struct {
 	OrgID      *string     `json:"orgId"`
 	Workspaces []Workspace `json:"workspaces"`
+}
+
+// BySlug is the workspace with this slug, or the one that had it before.
+func (l WorkspaceList) BySlug(slug string) (Workspace, bool) {
+	for _, w := range l.Workspaces {
+		if w.Slug == slug {
+			return w, true
+		}
+	}
+	for _, w := range l.Workspaces {
+		if slices.Contains(w.FormerSlugs, slug) {
+			return w, true
+		}
+	}
+	return Workspace{}, false
 }
 
 func wsPath(id string) string { return "/v1/workspaces/" + url.PathEscape(id) }

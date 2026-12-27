@@ -25,7 +25,7 @@ data "openconduit_workspace" "main" {
 ### Optional
 
 - `id` (String) The workspace's id. Give this or `slug`.
-- `slug` (String) The workspace's slug (its subdomain). Give this or `id`.
+- `slug` (String) The workspace's slug (its subdomain), or one it had before. Give this or `id`, which never changes.
 
 ### Read-Only
 

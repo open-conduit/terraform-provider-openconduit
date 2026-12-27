@@ -48,7 +48,7 @@ func (r *secretResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A secret in a workspace's secret store, referenced from config as `stored:<name>` (the `reference` attribute). " +
+		MarkdownDescription: "A secret in a workspace's secret store, referenced from config as `stored:<name>` or by its `reference` attribute. " +
 			"Its value is write-only: Terraform sends it and never stores it in the plan or state, and the API never returns it. " +
 			"So Terraform can't see a value changed outside it: change `value_wo_version` to send `value_wo` again. Needs Terraform 1.11 or later.",
 		Attributes: map[string]schema.Attribute{
@@ -77,7 +77,7 @@ func (r *secretResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			},
 			"reference": schema.StringAttribute{
 				Computed: true, PlanModifiers: keep,
-				MarkdownDescription: "How config refers to it: `stored:<name>`.",
+				MarkdownDescription: "How config can refer to it, as the workspace's store names it. Config takes `stored:<name>` too.",
 			},
 			"store": schema.StringAttribute{
 				Computed: true, PlanModifiers: keep,
