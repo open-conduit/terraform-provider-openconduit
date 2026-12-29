@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
@@ -70,7 +71,7 @@ var connectionKind = elementKind{
 	keyAttr:    "connection_id",
 	noun:       "connection",
 	description: "One connection (an integration) in a workspace's config. Terraform owns only the connections it declares; the rest of the config is left alone.\n\n" +
-		"Connections that need an external consent (the GitHub App, Slack) are made through the dashboard, which carries out the install or OAuth: import them to manage their settings, rather than making them here. " +
+		"The GitHub App's, Slack's and Email's connections are the platform's own, which it updates with each release: set those up with `openconduit_github_repository`, `openconduit_slack` and `openconduit_email`, and leave them out here. " +
 		"Making a connection that already exists is refused: import it instead (`<workspace_id>/<connection_id>`).",
 	keyDesc: "The connection's id in the config. Changing it replaces the connection.",
 	defDesc: "The connection as a JSON object (use `jsonencode`), without its `id`: its `type`, `config` and `secret_refs`. Reference secrets by name (`stored:<name>`), never by value.",
@@ -83,7 +84,6 @@ type elementResource struct {
 	d    *deps
 }
 
-func newScopeResource() resource.Resource      { return &elementResource{kind: scopeKind} }
 func newConnectionResource() resource.Resource { return &elementResource{kind: connectionKind} }
 
 var (
@@ -146,6 +146,81 @@ func (r *elementResource) ValidateConfig(ctx context.Context, req resource.Valid
 	if _, err := r.element(def.ValueString(), key.ValueString(), !key.IsUnknown() && !key.IsNull()); err != nil {
 		resp.Diagnostics.AddAttributeError(path.Root("definition"), "Invalid "+r.kind.noun+" definition", err.Error())
 	}
+}
+
+// checkPlan has the workspace say what it would refuse the definition for, on
+// the whole config as it is now with this in it.
+func (r *elementResource) checkPlan(ctx context.Context, req resource.ModifyPlanRequest, diags *diag.Diagnostics) {
+	var wsID, key types.String
+	var def, was jsontypes.Normalized
+	req.Plan.GetAttribute(ctx, path.Root("workspace_id"), &wsID)
+	req.Plan.GetAttribute(ctx, path.Root(r.kind.keyAttr), &key)
+	req.Plan.GetAttribute(ctx, path.Root("definition"), &def)
+	if !req.State.Raw.IsNull() {
+		req.State.GetAttribute(ctx, path.Root("definition"), &was)
+	}
+	if !known(wsID) || !known(key) || !known(def) {
+		return
+	}
+	if same, _ := def.StringSemanticEquals(ctx, was); same && known(was) {
+		return
+	}
+	el, err := r.element(def.ValueString(), key.ValueString(), true)
+	if err != nil {
+		return // ValidateConfig has said so.
+	}
+	// What can't be asked now, applying asks again.
+	cfg, err := r.d.api.GetConfig(ctx, wsID.ValueString())
+	if err != nil {
+		tflog.Info(ctx, "couldn't read the config to check the "+r.kind.noun+" against", map[string]any{"workspace_id": wsID.ValueString()})
+		return
+	}
+	i, list, err := r.find(cfg.Document, key.ValueString())
+	if err != nil {
+		return
+	}
+	if i < 0 {
+		i, list = len(list), append(list, el)
+	} else {
+		list[i] = el
+	}
+	cfg.Document[r.kind.collection] = list
+	found, err := r.d.api.CheckConfig(ctx, wsID.ValueString(), cfg.Document)
+	if err != nil {
+		tflog.Info(ctx, "couldn't check the "+r.kind.noun, map[string]any{"workspace_id": wsID.ValueString()})
+		return
+	}
+	making := false
+	r.d.plans(wsID, func(p *planned) {
+		for name := range p.scopes {
+			making = making || !inDocument(cfg.Document, "scopes", name)
+		}
+		for name := range p.connections {
+			making = making || !inDocument(cfg.Document, "connections", name)
+		}
+	})
+	own := fmt.Sprintf("%s/%d", r.kind.collection, i)
+	for _, d := range found {
+		where := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(d.Path, "/"), own), "/")
+		said := d.Message
+		if where != "" {
+			said = where + ": " + said
+		}
+		if making && d.Code == "unknown_reference" {
+			// The same plan may be about to make what it names.
+			diags.AddAttributeWarning(path.Root("definition"), "The "+r.kind.noun+" names something that isn't there yet", said)
+			continue
+		}
+		diags.AddAttributeError(path.Root("definition"), "The workspace would refuse this "+r.kind.noun, said)
+	}
+}
+
+func inDocument(doc map[string]any, collection, id string) bool {
+	list, _ := doc[collection].([]any)
+	return slices.ContainsFunc(list, func(el any) bool {
+		m, _ := el.(map[string]any)
+		return m["id"] == id
+	})
 }
 
 // element is the definition as the document's element, with its key.

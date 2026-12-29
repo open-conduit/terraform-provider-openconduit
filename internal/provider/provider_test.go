@@ -516,7 +516,8 @@ resource "openconduit_scope" "s" {
 	if f.scope(ws.ID, "raced")["name"] != "Theirs" {
 		t.Fatal("someone else's scope was overwritten")
 	}
-	if n := f.count("POST /v1/workspaces"); n != 2 {
+	// Not what each plan has a workspace check.
+	if n := f.count("POST /v1/workspaces") - f.count("POST /v1/workspaces/"); n != 2 {
 		t.Errorf("%d creates sent, want 2 (one 429, one retry)", n)
 	}
 }
@@ -541,7 +542,7 @@ resource "openconduit_scope" "s" {
 		Steps: []resource.TestStep{
 			{
 				Config:      providerBlock(f, tokenA) + `resource "openconduit_workspace" "w" { name = "Second" }`,
-				ExpectError: regexp.MustCompile(`(?s)workspace_limit.*Import the one you have`),
+				ExpectError: regexp.MustCompile(`(?s)workspace_limit.*set\s+name\s+=\s+"Acme"`),
 			},
 			{
 				Config:      scope("workspace", `jsonencode({ name = "Mine" })`),

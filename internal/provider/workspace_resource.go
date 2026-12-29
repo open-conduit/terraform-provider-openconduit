@@ -26,6 +26,9 @@ const (
 	defaultDeleteTimeout = 30 * time.Minute
 )
 
+// What the API takes, checked at plan rather than halfway through an apply.
+var slugPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 type workspaceResource struct{ d *deps }
@@ -58,8 +61,8 @@ func (r *workspaceResource) Metadata(_ context.Context, req resource.MetadataReq
 func (r *workspaceResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A workspace: one cell, with its own config, secrets and Work. Destroying it destroys the cell and everything in it, so `deletion_protection` is on unless you turn it off.\n\n" +
-			"An org may have a limited number of workspaces (one, by default). The workspace made at sign-up can't be made again: import it.",
+		MarkdownDescription: "A workspace, with its own config, secrets and Work. Destroying it destroys everything in it, so `deletion_protection` is on unless you turn it off.\n\n" +
+			"Signing up makes your organisation's first workspace, and by default it may have only that one. So one with the same `slug`, or else the same `name`, is taken over rather than made again, and the plan says so. There's nothing to import.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed: true, PlanModifiers: keep,
@@ -71,8 +74,9 @@ func (r *workspaceResource) Schema(ctx context.Context, _ resource.SchemaRequest
 				Validators:          []validator.String{stringvalidator.LengthBetween(1, 100)},
 			},
 			"slug": schema.StringAttribute{
-				Computed: true, PlanModifiers: keep,
-				MarkdownDescription: "Its subdomain label. It can be changed in the dashboard; `id` never changes.",
+				Optional: true, Computed: true, PlanModifiers: keep,
+				MarkdownDescription: "Its web address: the part before `.app.openconduit.net`. Left out, a new workspace gets the closest free to its name, and one that's there keeps its own. A workspace can move to a new address once every 28 days, and back to one it had at any time. Its old addresses still open it, and its `id` never changes.",
+				Validators:          []validator.String{stringvalidator.RegexMatches(slugPattern, "must be lowercase letters, digits and hyphens, and start and end with a letter or digit")},
 			},
 			"org_id": schema.StringAttribute{
 				Computed: true, PlanModifiers: keep,
@@ -144,11 +148,22 @@ func (r *workspaceResource) Create(ctx context.Context, req resource.CreateReque
 		resp.Diagnostics.AddError("Couldn't read the credential's org", err.Error())
 		return
 	}
-	// One key for this create, so the client's own retries of a POST that
-	// got no answer return the same workspace rather than a second.
-	w, err := r.d.api.CreateWorkspace(ctx, plan.Name.ValueString(), client.NewIdempotencyKey())
+	w, took, err := r.takeOrMake(ctx, plan)
 	if err != nil {
-		resp.Diagnostics.AddError("Couldn't create the workspace", explain(err))
+		resp.Diagnostics.AddError("Couldn't create the workspace", r.explainLimit(ctx, err))
+		return
+	}
+	if took {
+		// Not saved until it's ready: Terraform would taint one that isn't,
+		// and the next apply would destroy a workspace it didn't make.
+		if plan.WaitForReady.ValueBool() {
+			if w, err = r.waitReady(ctx, w); err != nil {
+				resp.Diagnostics.AddError("The workspace isn't ready", fmt.Sprintf("Terraform hasn't taken over workspace %s (%s): %v", w.Name, w.ID, err))
+				return
+			}
+		}
+		plan.set(w, org)
+		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 		return
 	}
 	plan.set(w, org)
@@ -168,6 +183,77 @@ func (r *workspaceResource) Create(ctx context.Context, req resource.CreateReque
 	}
 }
 
+// existing is the workspace that's there already with the slug asked for, or
+// else with the name, if just one has it.
+func existing(list client.WorkspaceList, name, slug types.String) (client.Workspace, bool) {
+	if s := slug.ValueString(); s != "" {
+		if w, ok := list.BySlug(s); ok && w.Status != "stopping" {
+			return w, true
+		}
+	}
+	var named []client.Workspace
+	for _, w := range list.Workspaces {
+		if w.Name == name.ValueString() && w.Status != "stopping" {
+			named = append(named, w)
+		}
+	}
+	if len(named) != 1 {
+		return client.Workspace{}, false
+	}
+	return named[0], true
+}
+
+// takeOrMake takes over the workspace that matches, with the name and slug
+// asked for, or makes one. One at a time, so that two resources never have the
+// same workspace.
+func (r *workspaceResource) takeOrMake(ctx context.Context, plan workspaceModel) (w client.Workspace, took bool, err error) {
+	r.d.workspaces.Lock()
+	defer r.d.workspaces.Unlock()
+	list, err := r.d.api.ListWorkspaces(ctx)
+	if err != nil {
+		return w, false, err
+	}
+	name, slug := plan.Name.ValueString(), plan.Slug.ValueString()
+	if found, ok := existing(list, plan.Name, plan.Slug); ok && !r.d.taken[found.ID] {
+		w = found
+		if name == w.Name {
+			name = ""
+		}
+		if slug == w.Slug {
+			slug = ""
+		}
+		if name != "" || slug != "" {
+			if w, err = r.d.api.UpdateWorkspace(ctx, w.ID, name, slug); err != nil {
+				return w, false, err
+			}
+		}
+		r.d.taken[w.ID] = true
+		return w, true, nil
+	}
+	// One key for this create, so the client's own retries of a POST that
+	// got no answer return the same workspace rather than a second.
+	w, err = r.d.api.CreateWorkspace(ctx, name, slug, client.NewIdempotencyKey())
+	if err == nil {
+		r.d.taken[w.ID] = true
+	}
+	return w, false, err
+}
+
+// explainLimit is explain, and for an org with no room for another workspace,
+// what to write to manage one it has.
+func (r *workspaceResource) explainLimit(ctx context.Context, err error) string {
+	if !client.HasCode(err, "workspace_limit") {
+		return explain(err)
+	}
+	why := err.Error()
+	if list, lerr := r.d.api.ListWorkspaces(ctx); lerr == nil {
+		for _, w := range list.Workspaces {
+			why += fmt.Sprintf(" To manage %s (%s), set name = %q.", w.Name, w.Slug, w.Name)
+		}
+	}
+	return why
+}
+
 // waitReady polls until the workspace is ready, failed, or the context ends.
 func (r *workspaceResource) waitReady(ctx context.Context, w client.Workspace) (client.Workspace, error) {
 	for {
@@ -175,7 +261,7 @@ func (r *workspaceResource) waitReady(ctx context.Context, w client.Workspace) (
 		case "ready":
 			return w, nil
 		case "failed":
-			return w, fmt.Errorf("workspace %s failed to start. It's tainted: the next apply replaces it (set deletion_protection = false first), or delete it from the dashboard", w.ID)
+			return w, fmt.Errorf("workspace %s failed to start. Choose Try again on it in the dashboard, or delete it there. One this apply made is tainted, so the next apply replaces it (set deletion_protection = false first)", w.ID)
 		case "stopping":
 			return w, fmt.Errorf("workspace %s is being deleted", w.ID)
 		}
@@ -242,10 +328,17 @@ func (r *workspaceResource) Update(ctx context.Context, req resource.UpdateReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	var name, slug string
 	if !plan.Name.Equal(state.Name) {
-		w, err := r.d.api.RenameWorkspace(ctx, state.ID.ValueString(), plan.Name.ValueString())
+		name = plan.Name.ValueString()
+	}
+	if !plan.Slug.Equal(state.Slug) {
+		slug = plan.Slug.ValueString()
+	}
+	if name != "" || slug != "" {
+		w, err := r.d.api.UpdateWorkspace(ctx, state.ID.ValueString(), name, slug)
 		if err != nil {
-			resp.Diagnostics.AddError("Couldn't rename the workspace", explain(err))
+			resp.Diagnostics.AddError("Couldn't change the workspace", explain(err))
 			return
 		}
 		plan.set(w, state.OrgID.ValueString())
@@ -326,7 +419,13 @@ func (r *workspaceResource) ImportState(ctx context.Context, req resource.Import
 }
 
 func (r *workspaceResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if !req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
+	if !req.Plan.Raw.IsNull() {
+		if req.State.Raw.IsNull() {
+			r.sayTakenOver(ctx, req, resp)
+		}
+		return
+	}
+	if req.State.Raw.IsNull() {
 		return
 	}
 	// A destroy: say what goes with it.
@@ -344,6 +443,26 @@ func (r *workspaceResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 		fmt.Sprintf("Workspace %s (%s) and its cell will be destroyed: its config, secrets, Work and history. A subscription ends with it, and the rest of the period isn't refunded. It can't be undone.", state.Name.ValueString(), state.ID.ValueString()))
 }
 
+// sayTakenOver warns, in a plan that makes a workspace, that it's one that is
+// there already: from then on, destroying the resource destroys it.
+func (r *workspaceResource) sayTakenOver(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	var name, slug types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("name"), &name)...)
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("slug"), &slug)...)
+	if resp.Diagnostics.HasError() || name.IsUnknown() || r.d == nil {
+		return
+	}
+	// Create asks again, and says if it can't.
+	list, err := r.d.api.ListWorkspaces(ctx)
+	if err != nil {
+		return
+	}
+	if w, ok := existing(list, name, slug); ok {
+		resp.Diagnostics.AddWarning("This takes over a workspace you have",
+			fmt.Sprintf("%s (%s) is there already, so Terraform manages that one rather than making another. Nothing in it is removed. Destroying this resource later would destroy it, which deletion_protection refuses until you turn it off.", w.Name, w.Slug))
+	}
+}
+
 func explain(err error) string {
 	var e *client.Error
 	if !errors.As(err, &e) {
@@ -352,11 +471,15 @@ func explain(err error) string {
 	hint := ""
 	switch e.Code {
 	case "workspace_limit":
-		hint = " The org has as many workspaces as it may. Import the one you have (terraform import openconduit_workspace.<name> <id or slug>), or delete one first."
+		hint = " The organisation has as many workspaces as it may."
+	case "work_would_end":
+		hint = " To cancel it, set force = true and apply again. Otherwise wait until it has ended."
+	case "repository_not_chosen":
+		hint = " If Terraform manages that repository too, name it by its resource, such as openconduit_github_repository.shared.repository, so that it's added first."
 	case "billing_unreachable":
 		hint = " The workspace's subscription couldn't be ended, so it wasn't deleted. Run destroy again in a minute."
 	case "forbidden":
-		hint = " The credential's role or workspaces don't allow this: making, renaming and deleting workspaces, reading and applying config (as a plan does) and listing and writing secrets need an admin credential (making one needs it for every workspace)."
+		hint = " The credential's role or workspaces don't allow this: making and changing workspaces and what's in them, and reading their config and secrets (as a plan does), need an admin credential (making one needs it for every workspace)."
 	case "invalid_credential", "unauthenticated":
 		hint = " The credential is expired, revoked or wrong. Issue a new one and set OC_API_TOKEN."
 	case "generation_conflict":

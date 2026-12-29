@@ -48,7 +48,7 @@ docs-check: docs
 # The acceptance suite, locally: Postgres and a cell in Docker, through
 # app-api's harness, which is only in Open Conduit's own repository.
 acceptance:
-	cd ../app-api && OC_TF_ACC=1 pnpm exec vitest run src/api/terraform.test.ts
+	cd ../app-api && OC_TF_ACC=1 pnpm exec vitest run src/api/terraform
 
 clean:
 	rm -rf dist

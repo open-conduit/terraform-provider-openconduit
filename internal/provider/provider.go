@@ -63,6 +63,11 @@ type deps struct {
 	// scopes and connections in the same workspace don't race each other
 	// for the generation.
 	locks *sync.Map
+	// workspaces guards taken, the workspaces this run's resources have.
+	workspaces *sync.Mutex
+	taken      map[string]bool
+	// planned is what this run's plan has so far for each workspace, by id.
+	planned map[string]*planned
 	// poll is how often a workspace's status is read while waiting.
 	poll time.Duration
 }
@@ -81,7 +86,7 @@ func (p *ocProvider) Metadata(_ context.Context, _ provider.MetadataRequest, res
 
 func (p *ocProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manage Open Conduit Cloud workspaces, and the scopes, connections and secrets in them, through the public API (v1) with a machine credential.",
+		MarkdownDescription: "Set up Open Conduit Cloud workspaces as code: the repositories their agents work on, Slack, Email and Claude, and agents of your own.",
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
 				Optional:            true,
@@ -174,7 +179,7 @@ func (p *ocProvider) Configure(ctx context.Context, req provider.ConfigureReques
 		resp.Diagnostics.AddError("Invalid provider configuration", err.Error())
 		return
 	}
-	d := &deps{api: api, locks: &sync.Map{}, poll: p.tuning.poll}
+	d := &deps{api: api, locks: &sync.Map{}, workspaces: &sync.Mutex{}, taken: map[string]bool{}, planned: map[string]*planned{}, poll: p.tuning.poll}
 	if d.poll == 0 {
 		d.poll = 5 * time.Second
 	}
@@ -185,6 +190,11 @@ func (p *ocProvider) Configure(ctx context.Context, req provider.ConfigureReques
 func (p *ocProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newWorkspaceResource,
+		newClaudeCodeResource,
+		newGitHubRepositoryResource,
+		newGitHubResource,
+		newSlackResource,
+		newEmailResource,
 		newScopeResource,
 		newConnectionResource,
 		newSecretResource,

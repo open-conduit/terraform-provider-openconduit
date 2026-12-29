@@ -1,0 +1,73 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.RenderedProviderName}}"
+subcategory: ""
+description: |-
+  Agents of your own in a workspace: what starts them, what they do and what they may do.
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Examples
+
+These go in one workspace, beside its other resources. [The provider's page](../index.md#an-agent-of-your-own) has a whole `main.tf`.
+
+### Pull requests
+
+{{ tffile "examples/scopes/dependabot.tf" }}
+
+### Issues
+
+{{ tffile "examples/scopes/issues.tf" }}
+
+### Slack
+
+{{ tffile "examples/scopes/slack.tf" }}
+
+The agent it hands work to is the one above, which works with its own access: this one can't push, and still can't after handing over.
+
+### A schedule
+
+{{ tffile "examples/scopes/schedule.tf" }}
+
+### An AWS alarm
+
+{{ tffile "examples/scopes/aws-alarm.tf" }}
+
+To subscribe the topic in the same configuration:
+
+{{ tffile "examples/scopes/aws-alarm-topic/subscription.tf" }}
+
+### Email
+
+{{ tffile "examples/scopes/email.tf" }}
+
+### A webhook
+
+{{ tffile "examples/scopes/webhook.tf" }}
+
+### By hand, or from a pipeline
+
+Every agent can be started this way too, whatever its triggers. With [`oc-cloud`](https://www.npmjs.com/package/@open-conduit/oc-cloud):
+
+```sh
+oc-cloud work run --scope upgrades --kind ci.task --binding fixer \
+  --title "Update the lockfile" --body "Update the lockfile, and push it to a branch."
+```
+
+### The whole scope, as JSON
+
+For what the attributes can't say. Yours to keep up to date, and a release doesn't change it. For an agent on a runner, write `platform` as its `image`: it gets the runner image of the day.
+
+{{ tffile .ExampleFile }}
+
+{{ .SchemaMarkdown | trimspace }}
+{{- if .HasImport }}
+
+## Import
+
+{{ codefile "shell" .ImportFile }}
+
+A scope made elsewhere in the short form comes back as attributes. Any other comes back as `definition`.
+{{- end }}

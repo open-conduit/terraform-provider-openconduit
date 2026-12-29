@@ -127,7 +127,9 @@ func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 	for _, s := range existing {
-		if s.Name == plan.Name.ValueString() {
+		// The API also lists a name the config mentions and nobody has set:
+		// there's no value there to lose.
+		if s.Name == plan.Name.ValueString() && s.Resolves {
 			resp.Diagnostics.AddError("Couldn't set the secret",
 				fmt.Sprintf("Workspace %s already has secret %q. Terraform doesn't take over a secret it didn't make: import it (terraform import <address> %s/%s), or choose another name.",
 					plan.WorkspaceID.ValueString(), s.Name, plan.WorkspaceID.ValueString(), s.Name))
@@ -181,7 +183,8 @@ func (r *secretResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 	for _, s := range secrets {
-		if s.Name == state.Name.ValueString() {
+		// Listed with no value, it was deleted, and the config still names it.
+		if s.Name == state.Name.ValueString() && s.Resolves {
 			state.ID = types.StringValue(state.WorkspaceID.ValueString() + "/" + s.Name)
 			state.Reference = types.StringValue(s.Reference)
 			state.Store = types.StringValue(s.Store)

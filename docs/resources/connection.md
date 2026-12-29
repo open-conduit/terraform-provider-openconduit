@@ -4,14 +4,14 @@ page_title: "openconduit_connection Resource - Open Conduit Cloud"
 subcategory: ""
 description: |-
   One connection (an integration) in a workspace's config. Terraform owns only the connections it declares; the rest of the config is left alone.
-  Connections that need an external consent (the GitHub App, Slack) are made through the dashboard, which carries out the install or OAuth: import them to manage their settings, rather than making them here. Making a connection that already exists is refused: import it instead (<workspace_id>/<connection_id>).
+  The GitHub App's, Slack's and Email's connections are the platform's own, which it updates with each release: set those up with openconduit_github_repository, openconduit_slack and openconduit_email, and leave them out here. Making a connection that already exists is refused: import it instead (<workspace_id>/<connection_id>).
 ---
 
 # openconduit_connection (Resource)
 
 One connection (an integration) in a workspace's config. Terraform owns only the connections it declares; the rest of the config is left alone.
 
-Connections that need an external consent (the GitHub App, Slack) are made through the dashboard, which carries out the install or OAuth: import them to manage their settings, rather than making them here. Making a connection that already exists is refused: import it instead (`<workspace_id>/<connection_id>`).
+The GitHub App's, Slack's and Email's connections are the platform's own, which it updates with each release: set those up with `openconduit_github_repository`, `openconduit_slack` and `openconduit_email`, and leave them out here. Making a connection that already exists is refused: import it instead (`<workspace_id>/<connection_id>`).
 
 ## Example Usage
 

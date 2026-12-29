@@ -36,7 +36,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n, _ := r.Body.Read(buf)
 		b.Write(buf[:n])
 	}
-	f.calls = append(f.calls, call{method: r.Method, path: r.URL.Path, header: r.Header.Clone(), body: b.String()})
+	f.calls = append(f.calls, call{method: r.Method, path: r.URL.RequestURI(), header: r.Header.Clone(), body: b.String()})
 	i := len(f.calls) - 1
 	if i >= len(f.answers) {
 		i = len(f.answers) - 1
@@ -115,15 +115,62 @@ func TestRetriesWhatTheAPISaysToAndWaitsRetryAfter(t *testing.T) {
 }
 
 func TestRetriesAreBounded(t *testing.T) {
-	f := &fake{answers: []func(http.ResponseWriter){refuse(503, "workspace_starting", "Retry-After", "1")}}
+	f := &fake{answers: []func(http.ResponseWriter){refuse(502, "workspace_unreachable", "Retry-After", "1")}}
 	c, _ := newClient(t, f, 3)
 	_, err := c.GetConfig(context.Background(), ws.ID)
 	var e *Error
-	if !errors.As(err, &e) || e.Code != "workspace_starting" {
+	if !errors.As(err, &e) || e.Code != "workspace_unreachable" {
 		t.Fatalf("err %v", err)
 	}
 	if len(f.calls) != 4 {
 		t.Fatalf("%d calls, want 1 and 3 retries", len(f.calls))
+	}
+}
+
+// A restart takes minutes, more than a few short waits: a workspace that says
+// it's on its way is waited for by time, and not without end.
+func TestAWakingWorkspaceIsWaitedForByTime(t *testing.T) {
+	asleep := refuse(503, "workspace_asleep", "Retry-After", "5")
+	answers := []func(http.ResponseWriter){}
+	for range 30 {
+		answers = append(answers, asleep)
+	}
+	f := &fake{answers: append(answers, answer(200, ws))}
+	c, _ := newClient(t, f, 3)
+	if _, err := c.GetWorkspace(context.Background(), ws.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	f = &fake{answers: []func(http.ResponseWriter){asleep}}
+	c, s := newClient(t, f, 3)
+	_, err := c.GetWorkspace(context.Background(), ws.ID)
+	if !HasCode(err, "workspace_asleep") {
+		t.Fatalf("err %v", err)
+	}
+	var waited time.Duration
+	for _, w := range s.waits {
+		waited += w
+	}
+	if waited > maxWaking || waited < maxWaking-10*time.Second {
+		t.Fatalf("waited %v, want about %v", waited, maxWaking)
+	}
+
+	// With no retries asked for, it doesn't wait.
+	f = &fake{answers: []func(http.ResponseWriter){asleep}}
+	c, _ = newClient(t, f, 0)
+	if _, err := c.GetWorkspace(context.Background(), ws.ID); err == nil || len(f.calls) != 1 {
+		t.Fatalf("%d calls, err %v", len(f.calls), err)
+	}
+}
+
+func TestAQueryIsSentAsOne(t *testing.T) {
+	f := &fake{answers: []func(http.ResponseWriter){answer(200, map[string]any{"signIns": []string{}})}}
+	c, _ := newClient(t, f, 0)
+	if err := c.DisconnectClaudeCode(context.Background(), ws.ID, "plan"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.calls[0].path; got != "/v1/workspaces/"+ws.ID+"/claude-code?signIn=plan" {
+		t.Fatalf("asked for %s", got)
 	}
 }
 
@@ -175,7 +222,7 @@ func TestAConnectionThatDropsIsRetried(t *testing.T) {
 	t.Cleanup(srv.Close)
 	s := &sleeps{}
 	c, _ := New(Config{Endpoint: srv.URL, Token: token, MaxRetries: 2, Sleep: s.sleep})
-	got, err := c.CreateWorkspace(context.Background(), "Acme", "key-1")
+	got, err := c.CreateWorkspace(context.Background(), "Acme", "", "key-1")
 	if err != nil || got.ID != ws.ID || n != 2 {
 		t.Fatalf("got %v %v after %d", got, err, n)
 	}
@@ -184,7 +231,7 @@ func TestAConnectionThatDropsIsRetried(t *testing.T) {
 func TestCreateSendsOneIdempotencyKeyOnEveryAttempt(t *testing.T) {
 	f := &fake{answers: []func(http.ResponseWriter){refuse(502, "workspace_unreachable"), answer(201, ws)}}
 	c, _ := newClient(t, f, 2)
-	if _, err := c.CreateWorkspace(context.Background(), "Acme", "terraform-abc"); err != nil {
+	if _, err := c.CreateWorkspace(context.Background(), "Acme", "", "terraform-abc"); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range f.calls {

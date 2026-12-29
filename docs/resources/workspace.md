@@ -3,15 +3,15 @@
 page_title: "openconduit_workspace Resource - Open Conduit Cloud"
 subcategory: ""
 description: |-
-  A workspace: one cell, with its own config, secrets and Work. Destroying it destroys the cell and everything in it, so deletion_protection is on unless you turn it off.
-  An org may have a limited number of workspaces (one, by default). The workspace made at sign-up can't be made again: import it.
+  A workspace, with its own config, secrets and Work. Destroying it destroys everything in it, so deletion_protection is on unless you turn it off.
+  Signing up makes your organisation's first workspace, and by default it may have only that one. So one with the same slug, or else the same name, is taken over rather than made again, and the plan says so. There's nothing to import.
 ---
 
 # openconduit_workspace (Resource)
 
-A workspace: one cell, with its own config, secrets and Work. Destroying it destroys the cell and everything in it, so `deletion_protection` is on unless you turn it off.
+A workspace, with its own config, secrets and Work. Destroying it destroys everything in it, so `deletion_protection` is on unless you turn it off.
 
-An org may have a limited number of workspaces (one, by default). The workspace made at sign-up can't be made again: import it.
+Signing up makes your organisation's first workspace, and by default it may have only that one. So one with the same `slug`, or else the same `name`, is taken over rather than made again, and the plan says so. There's nothing to import.
 
 ## Example Usage
 
@@ -33,6 +33,7 @@ resource "openconduit_workspace" "staging" {
 ### Optional
 
 - `deletion_protection` (Boolean) While true (the default), Terraform refuses to destroy the workspace. Set it false, and apply, before a destroy or a replacement.
+- `slug` (String) Its web address: the part before `.app.openconduit.net`. Left out, a new workspace gets the closest free to its name, and one that's there keeps its own. A workspace can move to a new address once every 28 days, and back to one it had at any time. Its old addresses still open it, and its `id` never changes.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 - `wait_for_ready` (Boolean) Whether creating waits until the workspace is `ready` (true, the default), so resources in it can be made in the same run.
 
@@ -42,7 +43,6 @@ resource "openconduit_workspace" "staging" {
 - `id` (String) The workspace's id, a UUID that never changes.
 - `org_id` (String) The org it belongs to: the credential's.
 - `plan` (String) Its billing plan. Billing is the dashboard's.
-- `slug` (String) Its subdomain label. It can be changed in the dashboard; `id` never changes.
 - `status` (String) `waitlisted`, `starting`, `ready`, `failed` or `stopping`. An asleep workspace is `ready`.
 
 <a id="nestedatt--timeouts"></a>

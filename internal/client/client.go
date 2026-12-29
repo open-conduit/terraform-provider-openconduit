@@ -3,7 +3,9 @@
 //
 // Every call is bounded: a refusal the API says to retry (429, 502, 503 and
 // 504, waiting Retry-After), or a request that never got an answer, is tried
-// again at most MaxRetries times, and never past the context's deadline.
+// again at most MaxRetries times, and never past the context's deadline. A
+// workspace that is waking, starting or restarting is waited for by time
+// instead (maxWaking): a restart takes longer than a few short waits.
 // Reads, secret PUTs, DELETEs, the rename, and creates that carry an
 // Idempotency-Key are safe to repeat. A config PUT isn't quite: its If-Match
 // is checked first, so a retry of one that landed but lost its answer meets a
@@ -39,6 +41,11 @@ import (
 
 // DefaultEndpoint is the hosted API.
 const DefaultEndpoint = "https://api.app.openconduit.net"
+
+// maxWaking is how long one call waits, in all, for a workspace that says it's
+// waking, starting or restarting. A config change can make one restart, which
+// takes a couple of minutes.
+const maxWaking = 10 * time.Minute
 
 // DefaultMaxRetries is how many times a retryable call is tried again.
 const DefaultMaxRetries = 8
@@ -181,6 +188,8 @@ type Error struct {
 	Path      string
 	// RetryAfter is the wait the API asked for, if any.
 	RetryAfter time.Duration
+	// Body is the whole refusal, for the fields only some have.
+	Body []byte
 	// Retried is true when this answer came to a retry: an earlier attempt
 	// got no answer or a retryable one, and may have taken effect.
 	Retried bool
@@ -246,12 +255,15 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 	// r.path is escaped already (each segment by url.PathEscape): keep it
 	// as written, so a name with a space or a slash isn't escaped twice.
 	u := *c.base
-	u.RawPath = c.base.EscapedPath() + r.path
+	escaped, query, _ := strings.Cut(r.path, "?")
+	u.RawPath = c.base.EscapedPath() + escaped
+	u.RawQuery = query
 	unescaped, err := url.PathUnescape(u.RawPath)
 	if err != nil {
 		return nil, err
 	}
 	u.Path = unescaped
+	counted, waited := 0, time.Duration(0)
 	for attempt := 0; ; attempt++ {
 		res, err := c.once(ctx, r, &u, payload, requestID)
 		fields := map[string]any{
@@ -271,7 +283,15 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 		if attempt > 0 && errors.As(err, &apiErr) {
 			apiErr.Retried = true
 		}
-		wait, retry := c.retryable(err, attempt)
+		wait, retry := c.retryable(err, counted)
+		if !waking(err) {
+			counted++
+		} else if waited += wait; c.maxRetries > 0 {
+			retry = waited <= maxWaking
+			if !retry {
+				err = fmt.Errorf("%w (gave up after waiting %s for the workspace)", err, maxWaking)
+			}
+		}
 		if !retry {
 			fields["error"] = err.Error()
 			tflog.Debug(ctx, "Open Conduit API call refused", fields)
@@ -348,6 +368,7 @@ func (c *Client) send(ctx context.Context, r request, u *url.URL, payload []byte
 	}
 	if json.Unmarshal(data, &refusal) == nil && refusal.Error != "" {
 		apiErr.Code = refusal.Error
+		apiErr.Body = data
 		apiErr.Message = redact(refusal.Message, token)
 	} else {
 		apiErr.Code = strings.ToLower(strings.ReplaceAll(http.StatusText(res.StatusCode), " ", "_"))
@@ -371,8 +392,13 @@ func (e *transportError) Error() string {
 	return fmt.Sprintf("%s %s: no answer: %s", e.method, e.path, e.err)
 }
 
+// waking is a refusal that says the workspace will be there shortly.
+func waking(err error) bool {
+	return HasCode(err, "workspace_asleep") || HasCode(err, "workspace_starting")
+}
+
 func (c *Client) retryable(err error, attempt int) (time.Duration, bool) {
-	if attempt >= c.maxRetries {
+	if attempt >= c.maxRetries && (c.maxRetries == 0 || !waking(err)) {
 		return 0, false
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

@@ -59,6 +59,9 @@ type fakeWorkspace struct {
 	config     map[string]any
 	generation int
 	secrets    map[string]string
+	// short are the scopes in the short form.
+	short map[string]*fakeScope
+	fakeSteps
 }
 
 const (
@@ -190,6 +193,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if call == "POST /v1/scopes/check" {
+		f.checkRoute(w, body)
+		return
+	}
 	if len(parts) < 2 || parts[0] != "v1" || parts[1] != "workspaces" {
 		refuse(w, 404, "not_found", "no such route")
 		return
@@ -208,8 +215,11 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.workspaceRoute(w, r, ws, body)
 	case parts[3] == "config":
 		f.configRoute(w, r, ws, body)
+	case parts[3] == "scopes":
+		f.scopesRoute(w, r, ws, parts[4], body)
 	case parts[3] == "secrets":
 		f.secretsRoute(w, r, ws, parts[4:], body)
+	case f.stepsRoute(w, r, ws, parts[3:], body):
 	default:
 		refuse(w, 404, "not_found", "no such route")
 	}
@@ -246,10 +256,13 @@ func (f *fakeAPI) workspacesRoute(w http.ResponseWriter, r *http.Request, org st
 			refuse(w, 409, "workspace_limit", fmt.Sprintf("This org has %d workspaces, the most it may have (%d).", live, f.limit))
 			return
 		}
-		var in struct{ Name string }
+		var in struct{ Name, Slug string }
 		_ = json.Unmarshal(body, &in)
+		if in.Slug == "" {
+			in.Slug = "ws-" + uuid()[:8]
+		}
 		ws := &fakeWorkspace{
-			Workspace:  client.Workspace{ID: uuid(), Slug: "ws-" + uuid()[:8], Name: in.Name, Status: "starting", Plan: "free", CreatedAt: "2026-12-04T00:00:00Z"},
+			Workspace:  client.Workspace{ID: uuid(), Slug: in.Slug, Name: in.Name, Status: "starting", Plan: "free", CreatedAt: "2026-12-04T00:00:00Z"},
 			org:        org,
 			config:     mustDecode(`{"version":1,"settings":{},"connections":[],"scopes":[{"id":"workspace","name":"Workspace","routes":[]}]}`),
 			generation: 1,
@@ -277,9 +290,15 @@ func (f *fakeAPI) workspaceRoute(w http.ResponseWriter, r *http.Request, ws *fak
 		}
 		reply(w, 200, out)
 	case http.MethodPatch:
-		var in struct{ Name string }
+		var in struct{ Name, Slug string }
 		_ = json.Unmarshal(body, &in)
-		ws.Name = in.Name
+		if in.Name != "" {
+			ws.Name = in.Name
+		}
+		if in.Slug != "" && in.Slug != ws.Slug {
+			ws.FormerSlugs = append(ws.FormerSlugs, ws.Slug)
+			ws.Slug = in.Slug
+		}
 		reply(w, 200, ws.Workspace)
 	case http.MethodDelete:
 		ws.deleted = true
@@ -308,6 +327,15 @@ func normalise(doc map[string]any) {
 
 func (f *fakeAPI) configRoute(w http.ResponseWriter, r *http.Request, ws *fakeWorkspace, body []byte) {
 	gen := strconv.Itoa(ws.generation)
+	if strings.HasSuffix(r.URL.Path, "/validate") {
+		// It takes anything without the word "wrong".
+		if strings.Contains(string(body), `"wrong"`) {
+			refuse(w, 422, "invalid_config", `the config has errors [{"code":"unknown_adapter","message":"no executor is called wrong","path":"scopes/1/bindings/0/executor"}]`)
+			return
+		}
+		reply(w, 200, map[string]any{"valid": true, "candidateHash": "h", "result": map[string]any{}})
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		w.Header().Set("ETag", `"`+gen+`"`)
@@ -369,6 +397,11 @@ func (f *fakeAPI) secretsRoute(w http.ResponseWriter, r *http.Request, ws *fakeW
 		list := []client.Secret{}
 		for name := range ws.secrets {
 			list = append(list, client.Secret{Name: name, Reference: "stored:" + name, Store: "aws-sm", ReferencedBy: []string{}, Resolves: true})
+		}
+		for _, name := range ws.named {
+			if _, set := ws.secrets[name]; !set {
+				list = append(list, client.Secret{Name: name, Reference: "stored:" + name, Store: "aws-sm", ReferencedBy: []string{"scope"}})
+			}
 		}
 		reply(w, 200, map[string]any{"secrets": list})
 		return

@@ -1,6 +1,5 @@
-# A team's configuration on the workspace it signed up with. Sign-up, Connect
-# OpenRouter, Connect GitHub and the starters stay in the dashboard; this
-# adds the team's own agents beside them and owns only what it declares:
+# Agents of a team's own, beside what the dashboard or ../complete set up in
+# the workspace. It owns only what it declares:
 #
 # - the workspace is read, not managed, so destroying this configuration
 #   never deletes it;
@@ -17,7 +16,7 @@ terraform {
   required_providers {
     openconduit = {
       source  = "open-conduit/openconduit"
-      version = "~> 0.1"
+      version = "~> 0.3"
     }
   }
 }
@@ -67,8 +66,7 @@ resource "openconduit_secret" "github" {
 }
 
 # A connection of the team's own: GitHub with a token, beside the GitHub App
-# connection the dashboard's Connect GitHub makes (which stays the
-# dashboard's, as installing the App needs a person's consent).
+# connection that installing the App makes, which is the platform's own.
 resource "openconduit_connection" "github" {
   workspace_id  = data.openconduit_workspace.main.id
   connection_id = "platform-github"

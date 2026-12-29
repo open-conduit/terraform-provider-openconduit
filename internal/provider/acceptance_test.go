@@ -182,7 +182,7 @@ func TestAccMinimalExample(t *testing.T) {
 			{
 				// Renamed in the dashboard: the plan shows it, apply puts it back.
 				PreConfig: func() {
-					if _, err := api.RenameWorkspace(context.Background(), id, "renamed elsewhere"); err != nil {
+					if _, err := api.UpdateWorkspace(context.Background(), id, "renamed elsewhere", ""); err != nil {
 						t.Fatal(err)
 					}
 				},

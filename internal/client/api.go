@@ -92,12 +92,17 @@ func (c *Client) GetWorkspace(ctx context.Context, id string) (Workspace, error)
 
 // CreateWorkspace makes a workspace. The key makes a retry return the same
 // one rather than a second.
-func (c *Client) CreateWorkspace(ctx context.Context, name, idempotencyKey string) (Workspace, error) {
+// Its address is the closest free to its name, unless `slug` says one.
+func (c *Client) CreateWorkspace(ctx context.Context, name, slug, idempotencyKey string) (Workspace, error) {
+	body := map[string]string{"name": name}
+	if slug != "" {
+		body["slug"] = slug
+	}
 	res, err := c.do(ctx, request{
 		method:  http.MethodPost,
 		path:    "/v1/workspaces",
 		headers: map[string]string{"Idempotency-Key": idempotencyKey},
-		body:    map[string]string{"name": name},
+		body:    body,
 		ok:      []int{201},
 	})
 	if err != nil {
@@ -106,12 +111,20 @@ func (c *Client) CreateWorkspace(ctx context.Context, name, idempotencyKey strin
 	return decode[Workspace](res)
 }
 
-// RenameWorkspace changes a workspace's name; its id and slug stay.
-func (c *Client) RenameWorkspace(ctx context.Context, id, name string) (Workspace, error) {
+// UpdateWorkspace changes a workspace's name, its slug or both: an empty one
+// stays as it is. Its id never changes.
+func (c *Client) UpdateWorkspace(ctx context.Context, id, name, slug string) (Workspace, error) {
+	body := map[string]string{}
+	if name != "" {
+		body["name"] = name
+	}
+	if slug != "" {
+		body["slug"] = slug
+	}
 	res, err := c.do(ctx, request{
 		method: http.MethodPatch,
 		path:   wsPath(id),
-		body:   map[string]string{"name": name},
+		body:   body,
 		ok:     []int{200},
 	})
 	if err != nil {

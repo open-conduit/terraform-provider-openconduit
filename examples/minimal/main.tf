@@ -4,15 +4,16 @@
 #   export OC_API_TOKEN=occ_…   # an org-wide admin credential
 #   terraform init && terraform apply
 #
-# An org may have one workspace by default, and sign-up already made it: to
-# manage that one, import it instead (see ../team).
+# An org may have one workspace by default, and sign-up already made it. Give
+# its name, and Terraform takes that one over instead of making another. For
+# its repositories, Slack and Email too, see ../complete.
 
 terraform {
   required_version = ">= 1.11"
   required_providers {
     openconduit = {
       source  = "open-conduit/openconduit"
-      version = "~> 0.1"
+      version = "~> 0.3"
     }
   }
 }
