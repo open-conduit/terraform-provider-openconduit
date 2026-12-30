@@ -2,7 +2,7 @@
 page_title: "{{.Name}} {{.Type}} - {{.RenderedProviderName}}"
 subcategory: ""
 description: |-
-  Agents of your own in a workspace: what starts them, what they do and what they may do.
+  Agents of your own in a workspace: what starts them, what they do and what they may do. And scripts that look whether one is needed.
 ---
 
 # {{.Name}} ({{.Type}})
@@ -30,6 +30,21 @@ The agent it hands work to is the one above, which works with its own access: th
 ### A schedule
 
 {{ tffile "examples/scopes/schedule.tf" }}
+
+### A script that looks first
+
+Every other trigger starts an agent, and each run of one uses a model. Here a script looks, and starts the agent only when it finds something:
+
+{{ tffile "examples/scopes/script.tf" }}
+
+`check-expiry.sh` calls the agent with `call-agent`, and what it says is the agent's task:
+
+{{ codefile "shell" "examples/scopes/check-expiry.sh" }}
+
+- **A run that finds nothing** uses no model. It costs its runner's time, about half a minute with the start, and the smallest runner counts a quarter: about 90 of a month's runner-minutes for one an hour.
+- **A script that fails** starts no agent, whatever it called, and shows with the other failures on **Home**. It still runs the next time something starts it.
+- **It doesn't nag.** While the agent's Work is open, the script starts no other. After that it's a day from one call to the next, or `again_after_minutes`.
+- **For several things, each with an agent of its own,** say which: `call-agent --about "$host" "It expires soon."`
 
 ### An AWS alarm
 

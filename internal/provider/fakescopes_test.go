@@ -57,10 +57,16 @@ func (f *fakeAPI) problemsOf(ws *fakeWorkspace, spec map[string]any, expected cl
 			}
 		}
 	}
+	scripts, _ := spec["scripts"].(map[string]any)
+	for name, s := range scripts {
+		if calls, ok := s.(map[string]any)["calls"].(string); ok && agents[calls] == nil {
+			say("error", "This scope has no agent `"+calls+"`.", "scripts", name, "calls")
+		}
+	}
 	triggers, _ := spec["triggers"].([]any)
 	for i, t := range triggers {
 		trigger, _ := t.(map[string]any)
-		if agents[trigger["agent"].(string)] == nil {
+		if agent, ok := trigger["agent"].(string); ok && agents[agent] == nil {
 			say("error", "This scope has no such agent.", "triggers", i, "agent")
 		}
 		if trigger["slack"] != nil && ws != nil && ws.team == "" {
@@ -78,7 +84,7 @@ func (f *fakeAPI) checkRoute(w http.ResponseWriter, body []byte) {
 	}
 	_ = json.Unmarshal(body, &in)
 	spec, err := client.DecodeObject(in.Scope)
-	if err != nil || spec["name"] == nil || spec["agents"] == nil {
+	if err != nil || spec["name"] == nil {
 		refuse(w, 400, "invalid_request", "body/scope Invalid input")
 		return
 	}
@@ -88,8 +94,8 @@ func (f *fakeAPI) checkRoute(w http.ResponseWriter, body []byte) {
 func (f *fakeAPI) scopesRoute(w http.ResponseWriter, r *http.Request, ws *fakeWorkspace, id string, body []byte) {
 	had := ws.short[id]
 	answer := func(s *fakeScope) {
-		// The API gives every scope a list of triggers.
-		spec := map[string]any{"triggers": []any{}}
+		// The API gives every scope its agents and a list of triggers.
+		spec := map[string]any{"agents": map[string]any{}, "triggers": []any{}}
 		for k, v := range s.spec {
 			spec[k] = v
 		}

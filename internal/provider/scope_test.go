@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -64,7 +66,20 @@ resource "openconduit_scope" "everything" {
       hands_to        = ["${openconduit_scope.upgrades.scope_id}/fixer"]
     }
   }
+  scripts = {
+    checks = {
+      run                 = "./scripts/check.sh"
+      calls               = "coder"
+      again_after_minutes = 90
+      repository          = openconduit_github_repository.web.repository
+      runner              = { cpu = 0.25 }
+      hosts               = ["status.example.com"]
+      timeout_minutes     = 3
+      secrets             = { API_TOKEN = "api" }
+    }
+  }
   triggers = [
+    { script = "checks", schedule = { cron = "7 * * * *" } },
     { agent = "coder", issues = { repository = "acme/web", labels = ["b", "a"], authors = ["ada"] } },
     { agent = "coder", pull_requests = { drafts = true } },
     { agent = "coder", slack = { channel = "#help", every_message = true } },
@@ -107,7 +122,8 @@ func TestAScopeInTheShortForm(t *testing.T) {
 				want := `{"agents":{"coder":{"executor":"claude-code","handsTo":["upgrades/fixer"],"hosts":["registry.example.com"],"may":["ask_people","push"],` +
 					`"model":"claude-opus-5-6","playbook":"docs/coder.md","postsIn":["#ops"],"repository":"acme/web","runner":{"cpu":0.5,"memoryGb":4},"secrets":{"NPM_TOKEN":"npm"},"timeoutMinutes":30,"tools":["docs"]}},` +
 					`"atOnce":2,"budgets":[{"max":20.5,"period":"week"},{"max":2,"per":"work","unit":"usd"}],"canFileIssuesIn":["upgrades"],"canRead":["upgrades"],"name":"Everything",` +
-					`"triggers":[{"agent":"coder","issues":{"authors":["ada"],"labels":["a","b"],"repository":"acme/web"}},{"agent":"coder","pullRequests":{"drafts":true}},` +
+					`"scripts":{"checks":{"againAfterMinutes":90,"calls":"coder","hosts":["status.example.com"],"repository":"acme/web","run":"./scripts/check.sh","runner":{"cpu":0.25},"secrets":{"API_TOKEN":"api"},"timeoutMinutes":3}},` +
+					`"triggers":[{"schedule":{"cron":"7 * * * *"},"script":"checks"},{"agent":"coder","issues":{"authors":["ada"],"labels":["a","b"],"repository":"acme/web"}},{"agent":"coder","pullRequests":{"drafts":true}},` +
 					`{"agent":"coder","slack":{"channel":"#help","everyMessage":true}},{"agent":"coder","schedule":{"cron":"0 9 * * 1-5","timeZone":"Europe/London"}},{"agent":"coder","email":{}},` +
 					`{"agent":"coder","awsSns":{"notifications":true}},{"agent":"coder","webhook":{"correlationKey":"body:/id","deliveryKey":"header:X-Id","name":"deploys","signature":{"header":"X-Signature","prefix":"sha256=","secret":"hook"}}}]}`
 				if string(got) != want {
@@ -171,6 +187,16 @@ resource "openconduit_scope" "bad" {
 `, agent, triggers))
 	}
 	on := `[{ agent = "fixer", schedule = { cron = "0 9 * * *" } }]`
+	looks := func(calls, triggers string) string {
+		return strings.Replace(scope(`{}`, triggers), "  triggers ", `  scripts = {
+    fine = { run = "true" }
+    look = {
+      run   = "true"
+      calls = "`+calls+`"
+    }
+  }
+  triggers `, 1)
+	}
 	// Each plan fails, with what's wrong and the line it's on.
 	bad := func(agent, triggers, says string) resource.TestStep {
 		return resource.TestStep{Config: scope(agent, triggers), PlanOnly: true, ExpectError: words(says)}
@@ -184,6 +210,11 @@ resource "openconduit_scope" "bad" {
 		bad(`{}`, `[{ agent = "fixer" }]`, "This has 0: write one trigger for each"),
 		bad(`{}`, `[{ agent = "fixer", email = {}, aws_sns = {} }]`, "This has 2: write one trigger for each"),
 		bad(`{ repository = "web" }`, on, "must be owner/name"),
+		resource.TestStep{PlanOnly: true, Config: looks("fixr", `[{ script = "look", schedule = { cron = "0 9 * * *" } }]`),
+			ExpectError: regexp.MustCompile("(?s)[0-9]+: +look = \\{.*This scope has no agent `fixr`\\..*scripts\\[\"look\"\\]\\.calls")},
+		resource.TestStep{PlanOnly: true, Config: looks("fixer", `[{ script = "look", agent = "fixer", schedule = { cron = "0 9 * * *" } }]`),
+			ExpectError: words("Give it an agent or a script to start")},
+		bad(`{}`, `[{ schedule = { cron = "0 9 * * *" } }]`, "Give it an agent or a script to start"),
 		// What isn't known yet doesn't hide what's wrong elsewhere, and isn't
 		// itself taken for missing.
 		resource.TestStep{PlanOnly: true, ExpectError: words("Did you mean `claude-sonnet-5-5`?"), Config: scope(`{ model = "claude-sonet-5-5", instructions = terraform_data.later.id }`, on) + `
@@ -283,6 +314,7 @@ func TestAnAPIsPathAsAnAttributes(t *testing.T) {
 		`agents["a"].runner.memory_gb`:         {"agents", "a", "runner", "memoryGb"},
 		`triggers[2].pull_requests.authors`:    {"triggers", 2.0, "pullRequests", "authors", 0.0},
 		`triggers[0].webhook.signature.secret`: {"triggers", 0.0, "webhook", "signature", "secret"},
+		`scripts["look"].calls`:                {"scripts", "look", "calls"},
 		`at_once`:                              {"atOnce"},
 		``:                                     {},
 	} {

@@ -113,12 +113,32 @@ func (r *scopeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 		"posts_in": textSet("The Slack channels it may post in, by name (`#ops`) or ID. It can always answer in a thread that started it."),
 		"hands_to": textSet("The agents it may hand work to, and hear back from: one of this scope's by name, or another scope's as `scope/agent`. The other one works with its own access, and gives none of it away."),
 	}
-	repository := text("The repository, if it isn't the agent's.", aRepository)
+	script := map[string]schema.Attribute{
+		"run": needed(text("The script: a string, or `file(\"…\")`. It's for `sh`, unless its first line names another with `#!`. With a `repository` it runs in a clone, so it can be a file there, such as `./scripts/check.sh`. " +
+			"What started it is in the file `$OC_EVENT_FILE`: for a webhook, just what was posted.")),
+		"calls": text("The agent it may start: one of this scope's by name, or another scope's as `scope/agent`. The script starts it with `call-agent \"what it found\"`, and that is the agent's task. " +
+			"The agent starts once the script has ended with status 0. Any other status is a failure, and starts nothing."),
+		"again_after_minutes": schema.Int64Attribute{Optional: true, Validators: []validator.Int64{int64validator.Between(0, 366*24*60)},
+			MarkdownDescription: "How long after one call the script may start its agent again. Left out, a day. While the agent's Work from the last call is open, it never does. " +
+				"Each of several things can have an agent of its own, and a time of its own, with `call-agent --about \"the thing\" \"what it found\"`."},
+		"repository": text("The repository it has a clone of, as `owner/name`: one of the workspace's. Git is signed in there, and may push.", aRepository),
+		"runner": block("Its runner's size. Left out, it's the smallest, 0.25 vCPU and 0.5 GB, or 1 GB with a clone.", map[string]schema.Attribute{
+			"cpu":       schema.Float64Attribute{Optional: true, MarkdownDescription: "vCPUs.", Validators: []validator.Float64{float64validator.Between(0.25, 16)}},
+			"memory_gb": schema.Float64Attribute{Optional: true, MarkdownDescription: "Memory, in GB.", Validators: []validator.Float64{float64validator.Between(0.5, 120)}},
+		}),
+		"timeout_minutes": schema.Int64Attribute{Optional: true, MarkdownDescription: "How long it may run. Left out, ten minutes.", Validators: []validator.Int64{int64validator.Between(1, 24*60)}},
+		"secrets": schema.MapAttribute{ElementType: types.StringType, Optional: true,
+			MarkdownDescription: "Variables it sees, each with the name of the workspace's secret that has its value: `{ API_TOKEN = openconduit_secret.api.name }`.",
+			Validators:          []validator.Map{mapvalidator.KeysAre(stringvalidator.RegexMatches(variableName, "must be a variable's name"))}},
+		"hosts": textSet("Hosts it uses, declared on its runner. Runners reach any public address today, whether it's listed or not.", stringvalidator.RegexMatches(hostName, "must be a host, such as registry.example.com")),
+	}
+	repository := text("The repository, if it isn't the agent's or the script's.", aRepository)
 	authors := func(description string) schema.SetAttribute {
 		return textSet(description, stringvalidator.RegexMatches(loginName, "must be a GitHub login, such as dependabot[bot]"))
 	}
 	trigger := map[string]schema.Attribute{
-		"agent": needed(text("The agent it starts.", aName...)),
+		"agent":  text("The agent it starts.", aName...),
+		"script": text("Or the script it starts, which may then start an agent.", aName...),
 		"issues": block("A GitHub issue that's open. Without `labels` it's every one, those open already included.", map[string]schema.Attribute{
 			"repository": repository,
 			"labels":     textSet("Only an issue with any of these labels."),
@@ -157,8 +177,8 @@ func (r *scopeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 	}
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Agents of your own in a workspace: what starts them, what they do and what they may do. Say only that. How they run, sign in and connect is the platform's, which keeps it up to date, so it's never in a plan.\n\n" +
-			"A model, an operation, a repository, a channel or an agent that doesn't exist fails the plan, on its own line. A change somebody made in the dashboard shows in the plan on the attribute it's about, and applying puts yours back.\n\n" +
+		MarkdownDescription: "Agents of your own in a workspace: what starts them, what they do and what they may do. And scripts, which look whether an agent is needed. Say only that. How they run, sign in and connect is the platform's, which keeps it up to date, so it's never in a plan.\n\n" +
+			"A model, an operation, a repository, a channel or an agent that doesn't exist fails the plan, and the error says where it is. A change somebody made in the dashboard shows in the plan on the attribute it's about, and applying puts yours back.\n\n" +
 			"For what this can't say, write the scope whole in `definition` instead.\n\n" +
 			"A scope that's there already is refused: import it instead (`<workspace_id>/<scope_id>`).",
 		Attributes: map[string]schema.Attribute{
@@ -172,8 +192,12 @@ func (r *scopeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				MarkdownDescription: "The scope's agents, by name.",
 				Validators:          []validator.Map{mapvalidator.SizeAtLeast(1), mapvalidator.KeysAre(aName...)},
 				NestedObject:        schema.NestedAttributeObject{Attributes: agent}},
+			"scripts": schema.MapNestedAttribute{Optional: true,
+				MarkdownDescription: "The scope's scripts, by name. A trigger can start one instead of an agent, to look first whether an agent is needed. A run that finds nothing uses no model, only its runner's time: on the smallest, a quarter of a runner-minute for each minute.",
+				Validators:          []validator.Map{mapvalidator.SizeAtLeast(1), mapvalidator.KeysAre(aName...)},
+				NestedObject:        schema.NestedAttributeObject{Attributes: script}},
 			"triggers": schema.ListNestedAttribute{Optional: true,
-				MarkdownDescription: "What starts them, each with one thing beside `agent`. The first that matches takes it. Anyone who may start Work can also start an agent by hand or with the API, so a scope needs none.",
+				MarkdownDescription: "What starts them, each with one thing beside its `agent` or `script`. The first that matches takes it. Anyone who may start Work can also start an agent by hand or with the API, so a scope needs none.",
 				Validators:          []validator.List{listvalidator.SizeAtMost(100)},
 				NestedObject:        schema.NestedAttributeObject{Attributes: trigger}},
 			"at_once": schema.Int64Attribute{Optional: true, Validators: []validator.Int64{int64validator.AtLeast(1)},
@@ -232,8 +256,8 @@ func (r *scopeResource) ValidateConfig(ctx context.Context, req resource.Validat
 		r.raw.ValidateConfig(ctx, req, resp)
 		return
 	}
-	if !short.unsure[join(nil)] && (!has("name") || !has("agents")) {
-		resp.Diagnostics.AddError("The scope isn't finished", "Give it a name and its agents.")
+	if !short.unsure[join(nil)] && (!has("name") || !has("agents") && !has("scripts")) {
+		resp.Diagnostics.AddError("The scope isn't finished", "Give it a name, and its agents or scripts.")
 	}
 	triggers, _ := short.body["triggers"].([]any)
 	for i, t := range triggers {
@@ -242,10 +266,28 @@ func (r *scopeResource) ValidateConfig(ctx context.Context, req resource.Validat
 			continue
 		}
 		at := path.Root("triggers").AtListIndex(i)
-		if kinds := len(one) - 1; kinds != 1 {
-			resp.Diagnostics.AddAttributeError(at, "A trigger is one thing", fmt.Sprintf("Beside its agent, a trigger has one of issues, pull_requests, slack, schedule, email, aws_sns and webhook. This has %d: write one trigger for each.", kinds))
+		kinds := len(one)
+		for _, starts := range []string{"agent", "script"} {
+			if one[starts] != nil {
+				kinds--
+			}
+		}
+		if len(one)-kinds != 1 {
+			resp.Diagnostics.AddAttributeError(at, "A trigger starts one thing", "Give it an agent or a script to start, and write one trigger for each.")
+		}
+		if kinds != 1 {
+			resp.Diagnostics.AddAttributeError(at, "A trigger is one thing", fmt.Sprintf("Beside what it starts, a trigger has one of issues, pull_requests, slack, schedule, email, aws_sns and webhook. This has %d: write one trigger for each.", kinds))
 		}
 	}
+}
+
+// nearest is as much of a path as Terraform finds the line of: an attribute, or
+// one entry of it. Given more, it shows the resource's first line.
+func nearest(at path.Path) path.Path {
+	for len(at.Steps()) > 2 {
+		at = at.ParentPath()
+	}
+	return at
 }
 
 // report puts problems on the attributes they're about. While planning, what
@@ -254,6 +296,10 @@ func (r *scopeResource) ValidateConfig(ctx context.Context, req resource.Validat
 func report(problems []client.Problem, planning, soften bool, diags *diag.Diagnostics) {
 	for _, p := range problems {
 		at := pathOf(p.Path)
+		if near := nearest(at); !near.Equal(at) {
+			p.Message += "\n\nIt's about " + at.String() + "."
+			at = near
+		}
 		switch {
 		case p.Severity == "warning":
 			diags.AddAttributeWarning(at, "This may not do what you expect", p.Message)

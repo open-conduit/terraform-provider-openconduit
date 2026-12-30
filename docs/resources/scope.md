@@ -2,14 +2,14 @@
 page_title: "openconduit_scope Resource - Open Conduit Cloud"
 subcategory: ""
 description: |-
-  Agents of your own in a workspace: what starts them, what they do and what they may do.
+  Agents of your own in a workspace: what starts them, what they do and what they may do. And scripts that look whether one is needed.
 ---
 
 # openconduit_scope (Resource)
 
-Agents of your own in a workspace: what starts them, what they do and what they may do. Say only that. How they run, sign in and connect is the platform's, which keeps it up to date, so it's never in a plan.
+Agents of your own in a workspace: what starts them, what they do and what they may do. And scripts, which look whether an agent is needed. Say only that. How they run, sign in and connect is the platform's, which keeps it up to date, so it's never in a plan.
 
-A model, an operation, a repository, a channel or an agent that doesn't exist fails the plan, on its own line. A change somebody made in the dashboard shows in the plan on the attribute it's about, and applying puts yours back.
+A model, an operation, a repository, a channel or an agent that doesn't exist fails the plan, and the error says where it is. A change somebody made in the dashboard shows in the plan on the attribute it's about, and applying puts yours back.
 
 For what this can't say, write the scope whole in `definition` instead.
 
@@ -116,6 +116,55 @@ resource "openconduit_scope" "standup" {
   ]
 }
 ```
+
+### A script that looks first
+
+Every other trigger starts an agent, and each run of one uses a model. Here a script looks, and starts the agent only when it finds something:
+
+```terraform
+# Looks every hour whether a certificate is about to expire, and calls an agent
+# only when one is.
+resource "openconduit_scope" "certificates" {
+  workspace_id = openconduit_workspace.acme.id
+  scope_id     = "certificates"
+  name         = "Certificates"
+
+  scripts = {
+    expiry = {
+      run   = templatefile("${path.module}/check-expiry.sh", { host = "www.example.com" })
+      calls = "fixer"
+    }
+  }
+
+  agents = {
+    fixer = {
+      repository   = openconduit_github_repository.web.repository
+      instructions = "Find out why the certificate didn't renew, and open a pull request that fixes it."
+      may          = ["push", "open_pull_requests"]
+    }
+  }
+
+  triggers = [
+    { script = "expiry", schedule = { cron = "7 * * * *" } },
+  ]
+}
+```
+
+`check-expiry.sh` calls the agent with `call-agent`, and what it says is the agent's task:
+
+```shell
+set -e
+cert=$(openssl s_client -connect ${host}:443 -servername ${host} </dev/null | openssl x509)
+
+if ! echo "$cert" | openssl x509 -noout -checkend $((14 * 24 * 60 * 60)); then
+  call-agent "The certificate of ${host} is about to expire: $(echo "$cert" | openssl x509 -noout -enddate)"
+fi
+```
+
+- **A run that finds nothing** uses no model. It costs its runner's time, about half a minute with the start, and the smallest runner counts a quarter: about 90 of a month's runner-minutes for one an hour.
+- **A script that fails** starts no agent, whatever it called, and shows with the other failures on **Home**. It still runs the next time something starts it.
+- **It doesn't nag.** While the agent's Work is open, the script starts no other. After that it's a day from one call to the next, or `again_after_minutes`.
+- **For several things, each with an agent of its own,** say which: `call-agent --about "$host" "It expires soon."`
 
 ### An AWS alarm
 
@@ -271,7 +320,8 @@ resource "openconduit_scope" "platform" {
 - `definition` (String) Instead of all the above: the whole scope as a JSON object (use `jsonencode`), without its `id`. It's what the daemon's own config has for a scope, such as `bindings`, `routes`, `extensions`, `authorization` and `secret_refs`. Name secrets (`stored:<name>`), never their values. For our own runner image, write `platform` as a runner's `image`: each release brings the new one.
 - `force` (Boolean) Whether changing or destroying the scope may cancel its Work that's still open. Until it's true, a change that would is refused, and says what it would take. Before a destroy, set it and apply first.
 - `name` (String) What people see the scope as.
-- `triggers` (Attributes List) What starts them, each with one thing beside `agent`. The first that matches takes it. Anyone who may start Work can also start an agent by hand or with the API, so a scope needs none. (see [below for nested schema](#nestedatt--triggers))
+- `scripts` (Attributes Map) The scope's scripts, by name. A trigger can start one instead of an agent, to look first whether an agent is needed. A run that finds nothing uses no model, only its runner's time: on the smallest, a quarter of a runner-minute for each minute. (see [below for nested schema](#nestedatt--scripts))
+- `triggers` (Attributes List) What starts them, each with one thing beside its `agent` or `script`. The first that matches takes it. Anyone who may start Work can also start an agent by hand or with the API, so a scope needs none. (see [below for nested schema](#nestedatt--triggers))
 
 ### Read-Only
 
@@ -323,20 +373,45 @@ Optional:
 - `unit` (String) What it's counted in. Left out, `usd`.
 
 
-<a id="nestedatt--triggers"></a>
-### Nested Schema for `triggers`
+<a id="nestedatt--scripts"></a>
+### Nested Schema for `scripts`
 
 Required:
 
-- `agent` (String) The agent it starts.
+- `run` (String) The script: a string, or `file("…")`. It's for `sh`, unless its first line names another with `#!`. With a `repository` it runs in a clone, so it can be a file there, such as `./scripts/check.sh`. What started it is in the file `$OC_EVENT_FILE`: for a webhook, just what was posted.
 
 Optional:
 
+- `again_after_minutes` (Number) How long after one call the script may start its agent again. Left out, a day. While the agent's Work from the last call is open, it never does. Each of several things can have an agent of its own, and a time of its own, with `call-agent --about "the thing" "what it found"`.
+- `calls` (String) The agent it may start: one of this scope's by name, or another scope's as `scope/agent`. The script starts it with `call-agent "what it found"`, and that is the agent's task. The agent starts once the script has ended with status 0. Any other status is a failure, and starts nothing.
+- `hosts` (Set of String) Hosts it uses, declared on its runner. Runners reach any public address today, whether it's listed or not.
+- `repository` (String) The repository it has a clone of, as `owner/name`: one of the workspace's. Git is signed in there, and may push.
+- `runner` (Attributes) Its runner's size. Left out, it's the smallest, 0.25 vCPU and 0.5 GB, or 1 GB with a clone. (see [below for nested schema](#nestedatt--scripts--runner))
+- `secrets` (Map of String) Variables it sees, each with the name of the workspace's secret that has its value: `{ API_TOKEN = openconduit_secret.api.name }`.
+- `timeout_minutes` (Number) How long it may run. Left out, ten minutes.
+
+<a id="nestedatt--scripts--runner"></a>
+### Nested Schema for `scripts.runner`
+
+Optional:
+
+- `cpu` (Number) vCPUs.
+- `memory_gb` (Number) Memory, in GB.
+
+
+
+<a id="nestedatt--triggers"></a>
+### Nested Schema for `triggers`
+
+Optional:
+
+- `agent` (String) The agent it starts.
 - `aws_sns` (Attributes) What an SNS topic sends to `aws_sns_url`. (see [below for nested schema](#nestedatt--triggers--aws_sns))
 - `email` (Attributes) An email to the workspace's address. Turn Email on first (`openconduit_email`). (see [below for nested schema](#nestedatt--triggers--email))
 - `issues` (Attributes) A GitHub issue that's open. Without `labels` it's every one, those open already included. (see [below for nested schema](#nestedatt--triggers--issues))
 - `pull_requests` (Attributes) A GitHub pull request that's open. (see [below for nested schema](#nestedatt--triggers--pull_requests))
 - `schedule` (Attributes) Set times. (see [below for nested schema](#nestedatt--triggers--schedule))
+- `script` (String) Or the script it starts, which may then start an agent.
 - `slack` (Attributes) A mention of the app in a Slack channel it's in. The workspace's own Slack agent leaves that channel to this one. (see [below for nested schema](#nestedatt--triggers--slack))
 - `webhook` (Attributes) A POST from another service to the webhook's own URL, which `webhook_urls` has. (see [below for nested schema](#nestedatt--triggers--webhook))
 
@@ -364,7 +439,7 @@ Optional:
 
 - `authors` (Set of String) Only issues by these people or bots, by GitHub login. Left out, it's your team's.
 - `labels` (Set of String) Only an issue with any of these labels.
-- `repository` (String) The repository, if it isn't the agent's.
+- `repository` (String) The repository, if it isn't the agent's or the script's.
 
 
 <a id="nestedatt--triggers--pull_requests"></a>
@@ -374,7 +449,7 @@ Optional:
 
 - `authors` (Set of String) Only pull requests by these people or bots, by GitHub login, such as `dependabot[bot]`. Left out, it's your team's.
 - `drafts` (Boolean) Whether a draft starts it. Left out, a draft waits until it's ready for review.
-- `repository` (String) The repository, if it isn't the agent's.
+- `repository` (String) The repository, if it isn't the agent's or the script's.
 
 
 <a id="nestedatt--triggers--schedule"></a>

@@ -58,8 +58,8 @@ resource "openconduit_secret" "deploys" {
 	const slug = `slug = "acme"`
 	base = strings.Replace(base, slug, slug+"\n  deletion_protection = false", 1)
 	files, err := filepath.Glob("../../examples/scopes/*.tf")
-	if err != nil || len(files) != 7 {
-		t.Fatalf("%d examples, want 7: %v", len(files), err)
+	if err != nil || len(files) != 8 {
+		t.Fatalf("%d examples, want 8: %v", len(files), err)
 	}
 	here, err := filepath.Abs("../../examples/scopes")
 	if err != nil {
@@ -72,7 +72,8 @@ resource "openconduit_secret" "deploys" {
 				out += strings.ReplaceAll(read("scopes/"+name), "${path.module}", here)
 			}
 		}
-		return out
+		// The stand-in for GitHub has a certificate that lasts a day.
+		return strings.Replace(out, `"www.example.com"`, `"github.com"`, 1)
 	}
 	all := scopes("")
 	for _, ours := range []string{"sha256", "runner_image", "openconduit.net", "openrouter", "claude-code-oauth-token"} {
@@ -80,7 +81,7 @@ resource "openconduit_secret" "deploys" {
 			t.Errorf("the examples have %q, which is the platform's", ours)
 		}
 	}
-	minutely := strings.Replace(all, `"0 9 * * 1-5"`, `"* * * * *"`, 1)
+	minutely := strings.NewReplacer(`"0 9 * * 1-5"`, `"* * * * *"`, `"7 * * * *"`, `"* * * * *"`).Replace(all)
 
 	starts := func(what string) resource.TestStep {
 		return resource.TestStep{PreConfig: func() { aside(what) }, Config: all, ConfigPlanChecks: noChanges}

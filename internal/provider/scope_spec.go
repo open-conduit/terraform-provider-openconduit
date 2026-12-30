@@ -19,7 +19,7 @@ import (
 // its schema.
 
 // specAttributes are the resource's attributes that make up the short form.
-var specAttributes = []string{"name", "agents", "triggers", "at_once", "budgets", "can_read", "can_file_issues_in"}
+var specAttributes = []string{"name", "agents", "scripts", "triggers", "at_once", "budgets", "can_read", "can_file_issues_in"}
 
 func camel(s string) string {
 	parts := strings.Split(s, "_")
@@ -249,8 +249,9 @@ func withSpec(into tftypes.Value, have map[string]any) (tftypes.Value, error) {
 	for _, name := range specAttributes {
 		key := camel(name)
 		is := have[key]
-		// The API gives a scope with no triggers an empty list of them.
-		if list, ok := is.([]any); ok && len(list) == 0 && had.body[key] == nil {
+		// The API gives a scope with no triggers an empty list of them, and
+		// one with no agents an empty map.
+		if had.body[key] == nil && isEmpty(is) {
 			is = nil
 		}
 		same, err := alike(had.body[key], is)
@@ -265,6 +266,16 @@ func withSpec(into tftypes.Value, have map[string]any) (tftypes.Value, error) {
 		}
 	}
 	return tftypes.NewValue(object, all), nil
+}
+
+func isEmpty(v any) bool {
+	switch v := v.(type) {
+	case []any:
+		return len(v) == 0
+	case map[string]any:
+		return len(v) == 0
+	}
+	return false
 }
 
 func alike(a, b any) (bool, error) {
@@ -304,7 +315,7 @@ func pathOf(at []any) path.Path {
 			if slices.Contains(sets, name) {
 				return out
 			}
-			inMap = name == "agents" || name == "secrets"
+			inMap = name == "agents" || name == "scripts" || name == "secrets"
 		case float64:
 			out = out.AtListIndex(int(v))
 		}
@@ -334,7 +345,7 @@ func (s spec) isSure(at []any) bool {
 			last := in[len(in)-1]
 			_, isIndex := last.(int)
 			return isIndex && len(in) > 2 || in[len(in)-2] == "secrets" ||
-				slices.Contains([]any{"model", "repository", "agent", "channel"}, last)
+				slices.Contains([]any{"model", "repository", "agent", "script", "calls", "channel"}, last)
 		}
 	}
 	return true
