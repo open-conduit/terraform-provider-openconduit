@@ -82,7 +82,7 @@ resource "openconduit_scope" "everything" {
     { script = "checks", schedule = { cron = "7 * * * *" } },
     { agent = "coder", issues = { repository = "acme/web", labels = ["b", "a"], authors = ["ada"] } },
     { agent = "coder", pull_requests = { drafts = true } },
-    { agent = "coder", slack = { channel = "#help", every_message = true } },
+    { agent = "coder", slack = { channel = "#help", every_message = true, listen_to_external = true } },
     { agent = "coder", schedule = { cron = "0 9 * * 1-5", time_zone = "Europe/London" } },
     { agent = "coder", email = {} },
     { agent = "coder", aws_sns = { notifications = true } },
@@ -124,7 +124,7 @@ func TestAScopeInTheShortForm(t *testing.T) {
 					`"atOnce":2,"budgets":[{"max":20.5,"period":"week"},{"max":2,"per":"work","unit":"usd"}],"canFileIssuesIn":["upgrades"],"canRead":["upgrades"],"name":"Everything",` +
 					`"scripts":{"checks":{"againAfterMinutes":90,"calls":"coder","hosts":["status.example.com"],"repository":"acme/web","run":"./scripts/check.sh","runner":{"cpu":0.25},"secrets":{"API_TOKEN":"api"},"timeoutMinutes":3}},` +
 					`"triggers":[{"schedule":{"cron":"7 * * * *"},"script":"checks"},{"agent":"coder","issues":{"authors":["ada"],"labels":["a","b"],"repository":"acme/web"}},{"agent":"coder","pullRequests":{"drafts":true}},` +
-					`{"agent":"coder","slack":{"channel":"#help","everyMessage":true}},{"agent":"coder","schedule":{"cron":"0 9 * * 1-5","timeZone":"Europe/London"}},{"agent":"coder","email":{}},` +
+					`{"agent":"coder","slack":{"channel":"#help","everyMessage":true,"listenToExternal":true}},{"agent":"coder","schedule":{"cron":"0 9 * * 1-5","timeZone":"Europe/London"}},{"agent":"coder","email":{}},` +
 					`{"agent":"coder","awsSns":{"notifications":true}},{"agent":"coder","webhook":{"correlationKey":"body:/id","deliveryKey":"header:X-Id","name":"deploys","signature":{"header":"X-Signature","prefix":"sha256=","secret":"hook"}}}]}`
 				if string(got) != want {
 					return fmt.Errorf("the API was given\n%s\nwant\n%s", got, want)

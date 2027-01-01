@@ -27,6 +27,12 @@ These go in one workspace, beside its other resources. [The provider's page](../
 
 The agent it hands work to is the one above, which works with its own access: this one can't push, and still can't after handing over.
 
+### A Slack channel shared with a customer
+
+People from another Slack workspace can start this one, in its channel and no other:
+
+{{ tffile "examples/scopes/shared-slack.tf" }}
+
 ### A schedule
 
 {{ tffile "examples/scopes/schedule.tf" }}

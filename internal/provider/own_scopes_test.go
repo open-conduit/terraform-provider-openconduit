@@ -58,8 +58,8 @@ resource "openconduit_secret" "deploys" {
 	const slug = `slug = "acme"`
 	base = strings.Replace(base, slug, slug+"\n  deletion_protection = false", 1)
 	files, err := filepath.Glob("../../examples/scopes/*.tf")
-	if err != nil || len(files) != 8 {
-		t.Fatalf("%d examples, want 8: %v", len(files), err)
+	if err != nil || len(files) != 9 {
+		t.Fatalf("%d examples, want 9: %v", len(files), err)
 	}
 	here, err := filepath.Abs("../../examples/scopes")
 	if err != nil {

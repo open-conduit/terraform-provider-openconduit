@@ -94,6 +94,29 @@ resource "openconduit_scope" "help" {
 
 The agent it hands work to is the one above, which works with its own access: this one can't push, and still can't after handing over.
 
+### A Slack channel shared with a customer
+
+People from another Slack workspace can start this one, in its channel and no other:
+
+```terraform
+# Answers customers in #acme-support, a channel shared with their Slack.
+resource "openconduit_scope" "support" {
+  workspace_id = openconduit_workspace.acme.id
+  scope_id     = "support"
+  name         = "Support"
+
+  agents = {
+    support = {
+      instructions = "Answer the customer's question about our product. If you don't know, say that someone will reply."
+    }
+  }
+
+  triggers = [
+    { agent = "support", slack = { channel = "#acme-support", every_message = true, listen_to_external = true } },
+  ]
+}
+```
+
 ### A schedule
 
 ```terraform
@@ -474,6 +497,7 @@ Required:
 Optional:
 
 - `every_message` (Boolean) Whether every message there starts it, and not only a mention.
+- `listen_to_external` (Boolean) Whether people from other Slack workspaces can start it too, in a channel you share with them. They can then ask for anything it may do. Left out, they can't, whatever `openconduit_slack` says: that's for the workspace's own Slack agent.
 
 
 <a id="nestedatt--triggers--webhook"></a>

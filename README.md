@@ -50,4 +50,4 @@ With Go and Terraform on `PATH`, `make build` writes the provider to `dist/`, an
 
 It's written by Open Conduit's release workflow, one commit for each version. Changes made here are overwritten by the next one.
 
-[MIT licensed](LICENSE).
+[MIT licensed](LICENSE). Made by [Intellicution](https://intellicution.com/).

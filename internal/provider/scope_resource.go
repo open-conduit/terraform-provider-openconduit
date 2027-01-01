@@ -150,8 +150,9 @@ func (r *scopeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"drafts":     schema.BoolAttribute{Optional: true, MarkdownDescription: "Whether a draft starts it. Left out, a draft waits until it's ready for review."},
 		}),
 		"slack": block("A mention of the app in a Slack channel it's in. The workspace's own Slack agent leaves that channel to this one.", map[string]schema.Attribute{
-			"channel":       needed(text("The channel, by name (`#help`) or ID.")),
-			"every_message": schema.BoolAttribute{Optional: true, MarkdownDescription: "Whether every message there starts it, and not only a mention."},
+			"channel":            needed(text("The channel, by name (`#help`) or ID.")),
+			"every_message":      schema.BoolAttribute{Optional: true, MarkdownDescription: "Whether every message there starts it, and not only a mention."},
+			"listen_to_external": schema.BoolAttribute{Optional: true, MarkdownDescription: "Whether people from other Slack workspaces can start it too, in a channel you share with them. They can then ask for anything it may do. Left out, they can't, whatever `openconduit_slack` says: that's for the workspace's own Slack agent."},
 		}),
 		"schedule": block("Set times.", map[string]schema.Attribute{
 			"cron":      needed(text("The times, as five cron fields: `0 9 * * 1-5` is every weekday at nine.")),
