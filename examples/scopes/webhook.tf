@@ -6,12 +6,11 @@ resource "openconduit_scope" "deploys" {
 
   agents = {
     checker = {
-      repository = openconduit_github_repository.web.repository
-      playbook   = "docs/agents/deploys.md" # in the repository
-      may        = ["push"]
-      secrets    = { NPM_TOKEN = openconduit_secret.npm.name }
-      hosts      = ["registry.npmjs.org"]
-      runner     = { cpu = 2, memory_gb = 8 }
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["push"] }]
+      playbook     = "docs/agents/deploys.md" # in the repository
+      secrets      = { NPM_TOKEN = openconduit_secret.npm.name }
+      hosts        = ["registry.npmjs.org"]
+      runner       = { cpu = 2, memory_gb = 8 }
     }
   }
 

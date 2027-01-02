@@ -93,13 +93,19 @@ func block(description string, attributes map[string]schema.Attribute) schema.Si
 
 func (r *scopeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	agent := map[string]schema.Attribute{
+		"repositories": schema.ListNestedAttribute{Optional: true,
+			MarkdownDescription: "The repositories it may use, each with what it may do there. It can use no others, and no other agent has anything by this. It may read the code of each. It works in the first one: with `clone` or `push` there, it starts in a clone of it, and its triggers watch that one unless they name another.",
+			Validators:          []validator.List{listvalidator.SizeBetween(1, 100)},
+			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+				"repository": needed(text("The repository, as `owner/name`: one of the workspace's.", aRepository)),
+				"may": textSet("What it may do there besides read. Each is a group: `comment`, `open_issues`, `close_issues`, `clone`, `push`, `open_pull_requests`, `review` or `merge`. Or a single operation, such as `github.pr.update-branch`. " +
+					"`clone` is for a repository it searches and doesn't change: it can clone it, and GitHub refuses a push. `push` is a clone it can push from. With neither, it reads a file or runs a search at a time, with no clone to wait for."),
+			}}},
 		"instructions": text("What it does, in your words: a string, or `file(\"…\")`. `{number}` in it is the issue's or pull request's number."),
-		"playbook":     text("Instead of `instructions`: a file of them in the repository, such as `docs/agents/upgrades.md`, or `work-issue`, which works an issue until its pull request is merged."),
-		"repository":   text("The repository it works in, as `owner/name`: one of the workspace's. It may read all of it, its issues and its pull requests. With `push` in `may` it has a clone.", aRepository),
-		"may": textSet("What it may do besides read. Each is a group: `comment`, `open_issues`, `close_issues`, `push`, `open_pull_requests`, `review`, `merge` or `ask_people` (it asks your team in the dashboard, and waits). " +
-			"Or a single operation, such as `github.workflow.run`. It has nothing you don't name, but for reading its repository and answering where it was asked."),
-		"model":    text("The model, such as `claude-opus-5-6`, or one of OpenRouter's, such as `openai/gpt-6-luna`. Left out, it's Claude Sonnet 5.5, or Codex's own choice."),
-		"executor": text("What it runs on. `claude-code` and `codex` are coding agents, each on a runner of its own. `chat` answers at once and uses no runner, but has no shell and no files. Left out, it's Claude Code, or Codex if that's the only account the workspace has.", stringvalidator.OneOf("claude-code", "codex", "chat")),
+		"playbook":     text("Instead of `instructions`: a file of them in the first of its `repositories`, such as `docs/agents/upgrades.md`, or `work-issue`, which works an issue until its pull request is merged."),
+		"may":          textSet("What it may do that isn't in a repository: `ask_people` (it asks your team in the dashboard, and waits), or a single operation of another service's. What it may do in a repository goes with that one, in `repositories`. It has nothing you don't name, but for reading its repositories and answering where it was asked."),
+		"model":        text("The model, such as `claude-opus-5-6`, or one of OpenRouter's, such as `openai/gpt-6-luna`. Left out, it's Claude Sonnet 5.5, or Codex's own choice."),
+		"executor":     text("What it runs on. `claude-code` and `codex` are coding agents, each on a runner of its own. `chat` answers at once and uses no runner, but has no shell and no files. Left out, it's Claude Code, or Codex if that's the only account the workspace has.", stringvalidator.OneOf("claude-code", "codex", "chat")),
 		"runner": block("Its runner's size. Left out, it's 1 vCPU and 8 GB with a clone, else 0.5 and 1. A plan with smaller runners gives it the plan's.", map[string]schema.Attribute{
 			"cpu":       schema.Float64Attribute{Optional: true, MarkdownDescription: "vCPUs.", Validators: []validator.Float64{float64validator.Between(0.25, 16)}},
 			"memory_gb": schema.Float64Attribute{Optional: true, MarkdownDescription: "Memory, in GB.", Validators: []validator.Float64{float64validator.Between(0.5, 120)}},
@@ -132,7 +138,7 @@ func (r *scopeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			Validators:          []validator.Map{mapvalidator.KeysAre(stringvalidator.RegexMatches(variableName, "must be a variable's name"))}},
 		"hosts": textSet("Hosts it uses, declared on its runner. Runners reach any public address today, whether it's listed or not.", stringvalidator.RegexMatches(hostName, "must be a host, such as registry.example.com")),
 	}
-	repository := text("The repository, if it isn't the agent's or the script's.", aRepository)
+	repository := text("The repository, if it isn't the agent's first or the script's. An agent has to have it in its `repositories`.", aRepository)
 	authors := func(description string) schema.SetAttribute {
 		return textSet(description, stringvalidator.RegexMatches(loginName, "must be a GitHub login, such as dependabot[bot]"))
 	}
@@ -211,8 +217,8 @@ func (r *scopeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 					"per":    text("What each budget is for: the whole `scope`, each piece of `work` or each `person` who asks. Left out, the scope.", stringvalidator.OneOf("scope", "work", "person")),
 					"period": text("How often it starts again: every `day`, `week` or `month`. Left out, it never does.", stringvalidator.OneOf("day", "week", "month")),
 				}}},
-			"can_read":           textSet("Other scopes whose Work its agents may follow, by ID."),
-			"can_file_issues_in": textSet("Other scopes whose repositories its agents may open issues and comment in, by ID. They need `open_issues` or `comment` too."),
+			"can_read":           textSet("Other scopes whose Work its agents may follow, by ID. For one's issues and pull requests, the agent needs the repository in its `repositories` too."),
+			"can_file_issues_in": textSet("Other scopes whose repositories its agents may open issues and comment in, by ID. The agent needs each of those in its `repositories` too, with `open_issues` or `comment`."),
 			"definition": schema.StringAttribute{Optional: true, CustomType: jsontypes.NormalizedType{},
 				MarkdownDescription: "Instead of all the above: the whole scope as a JSON object (use `jsonencode`), without its `id`. It's what the daemon's own config has for a scope, such as `bindings`, `routes`, `extensions`, `authorization` and `secret_refs`. " +
 					"Name secrets (`stored:<name>`), never their values. For our own runner image, write `platform` as a runner's `image`: each release brings the new one.",

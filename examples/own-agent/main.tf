@@ -3,7 +3,7 @@ terraform {
   required_providers {
     openconduit = {
       source  = "open-conduit/openconduit"
-      version = "~> 0.3"
+      version = "~> 0.6"
     }
   }
 }
@@ -37,12 +37,11 @@ resource "openconduit_scope" "upgrades" {
 
   agents = {
     fixer = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["push", "comment"] }]
       instructions = <<-EOT
         Fix what stops the pull request's checks from passing, and push it.
         If the upgrade isn't worth it, comment why, and leave it.
       EOT
-      may          = ["push", "comment"]
     }
   }
 

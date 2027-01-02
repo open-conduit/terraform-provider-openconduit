@@ -67,7 +67,7 @@ func (r *githubRepositoryResource) Schema(_ context.Context, _ resource.SchemaRe
 			},
 			"starters":         setSetting("The starters that are on: `issue-to-pr` turns issues into pull requests, `pr-review` reviews pull requests, `ci-fixer` files an issue when the default branch fails its checks, for `issue-to-pr` to fix, and `scheduled-job` writes a triage note every Monday."),
 			"reviewed_authors": setSetting("Whose pull requests `pr-review` takes besides your team's, by GitHub login, such as `dependabot[bot]`."),
-			"readable_repositories": setSetting("Which of the workspace's other repositories agents on this one may read, as `owner/name`, for a private submodule or dependency. Anyone who can start an agent here can have it show them what's there. Name one Terraform manages by its resource, so that it's added first.",
+			"readable_repositories": setSetting("Which of the workspace's other repositories our agents on this one may read, as `owner/name`, for a private submodule or dependency: the starters', Slack's and Email's. An agent in an `openconduit_scope` isn't given these: it reads the ones in its own `repositories`. Anyone who can start one of ours here can have it show them what's there. Name one Terraform manages by its resource, so that it's added first.",
 				stringvalidator.RegexMatches(repositoryName, "must be owner/name")),
 			"force": forceAttribute("Whether taking the repository out, or turning a starter off, may cancel Work that's still open, and take what else was set up for the repository."),
 		},

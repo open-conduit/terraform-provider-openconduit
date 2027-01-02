@@ -6,7 +6,7 @@ resource "openconduit_scope" "help" {
 
   agents = {
     answers = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository }]
       instructions = "Answer the question, from the code. Hand over anything that needs a change."
       hands_to     = ["${openconduit_scope.upgrades.scope_id}/fixer"]
     }

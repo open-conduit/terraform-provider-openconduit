@@ -6,7 +6,7 @@ resource "openconduit_scope" "standup" {
 
   agents = {
     reporter = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository }]
       instructions = "Post what was merged since the last weekday, in five lines at most."
       posts_in     = ["#ops"]
     }

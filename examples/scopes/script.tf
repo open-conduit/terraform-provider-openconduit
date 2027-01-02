@@ -14,9 +14,8 @@ resource "openconduit_scope" "certificates" {
 
   agents = {
     fixer = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["push", "open_pull_requests"] }]
       instructions = "Find out why the certificate didn't renew, and open a pull request that fixes it."
-      may          = ["push", "open_pull_requests"]
     }
   }
 

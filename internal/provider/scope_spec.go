@@ -332,6 +332,14 @@ func (s spec) isSure(at []any) bool {
 	if s.unsure[join(nil)] || len(at) < 2 {
 		return false
 	}
+	// What's wrong with where a trigger watches goes by its agent's repositories.
+	if at[0] == "triggers" && slices.Contains([]any{"issues", "pullRequests"}, at[len(at)-1]) {
+		for in := range s.unsure {
+			if strings.HasPrefix(in, "[agents ") {
+				return false
+			}
+		}
+	}
 	// JSON has no whole numbers of its own.
 	in := make([]any, 0, len(at))
 	for _, v := range at {

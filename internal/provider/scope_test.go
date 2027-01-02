@@ -35,9 +35,8 @@ resource "openconduit_scope" "upgrades" {
   name         = "Upgrades"
   agents = {
     fixer = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["push", "comment"] }]
       instructions = "Make the checks pass."
-      may          = ["push", "comment"]
     }
   }
   triggers = [{ agent = "fixer", pull_requests = { authors = ["dependabot[bot]"] } }]
@@ -46,6 +45,14 @@ resource "openconduit_scope" "upgrades" {
 
 // everythingScope has each attribute there is, so each goes there and back.
 const everythingScope = `
+resource "openconduit_github_repository" "api" {
+  workspace_id = local.ws
+  repository   = "acme/api"
+}
+resource "openconduit_github_repository" "docs" {
+  workspace_id = local.ws
+  repository   = "acme/docs"
+}
 resource "openconduit_scope" "everything" {
   workspace_id = local.ws
   scope_id     = "everything"
@@ -55,13 +62,17 @@ resource "openconduit_scope" "everything" {
       executor        = "claude-code"
       model           = "claude-opus-5-6"
       playbook        = "docs/coder.md"
-      repository      = openconduit_github_repository.web.repository
+      repositories = [
+        { repository = openconduit_github_repository.web.repository, may = ["push", "comment"] },
+        { repository = openconduit_github_repository.api.repository, may = ["clone"] },
+        { repository = openconduit_github_repository.docs.repository },
+      ]
       runner          = { cpu = 0.5, memory_gb = 4 }
       hosts           = ["registry.example.com"]
       timeout_minutes = 30
       secrets         = { NPM_TOKEN = "npm" }
       tools           = ["docs"]
-      may             = ["push", "ask_people"]
+      may             = ["ask_people"]
       posts_in        = ["#ops"]
       hands_to        = ["${openconduit_scope.upgrades.scope_id}/fixer"]
     }
@@ -119,8 +130,8 @@ func TestAScopeInTheShortForm(t *testing.T) {
 			resource.TestCheckNoResourceAttr("openconduit_scope.upgrades", "aws_sns_url"),
 			func(*terraform.State) error {
 				got, _ := json.Marshal(ws.short["everything"].spec)
-				want := `{"agents":{"coder":{"executor":"claude-code","handsTo":["upgrades/fixer"],"hosts":["registry.example.com"],"may":["ask_people","push"],` +
-					`"model":"claude-opus-5-6","playbook":"docs/coder.md","postsIn":["#ops"],"repository":"acme/web","runner":{"cpu":0.5,"memoryGb":4},"secrets":{"NPM_TOKEN":"npm"},"timeoutMinutes":30,"tools":["docs"]}},` +
+				want := `{"agents":{"coder":{"executor":"claude-code","handsTo":["upgrades/fixer"],"hosts":["registry.example.com"],"may":["ask_people"],` +
+					`"model":"claude-opus-5-6","playbook":"docs/coder.md","postsIn":["#ops"],"repositories":[{"may":["comment","push"],"repository":"acme/web"},{"may":["clone"],"repository":"acme/api"},{"repository":"acme/docs"}],"runner":{"cpu":0.5,"memoryGb":4},"secrets":{"NPM_TOKEN":"npm"},"timeoutMinutes":30,"tools":["docs"]}},` +
 					`"atOnce":2,"budgets":[{"max":20.5,"period":"week"},{"max":2,"per":"work","unit":"usd"}],"canFileIssuesIn":["upgrades"],"canRead":["upgrades"],"name":"Everything",` +
 					`"scripts":{"checks":{"againAfterMinutes":90,"calls":"coder","hosts":["status.example.com"],"repository":"acme/web","run":"./scripts/check.sh","runner":{"cpu":0.25},"secrets":{"API_TOKEN":"api"},"timeoutMinutes":3}},` +
 					`"triggers":[{"schedule":{"cron":"7 * * * *"},"script":"checks"},{"agent":"coder","issues":{"authors":["ada"],"labels":["a","b"],"repository":"acme/web"}},{"agent":"coder","pullRequests":{"drafts":true}},` +
@@ -203,13 +214,15 @@ resource "openconduit_scope" "bad" {
 	}
 	resource.UnitTest(t, stepsCase(f,
 		bad(`{ model = "claude-sonet-5-5" }`, on, "Did you mean `claude-sonnet-5-5`?"),
-		bad(`{ may = ["pushing"] }`, on, "`pushing` isn't something an agent may do"),
-		bad(`{ repository = "acme/wbe" }`, on, "doesn't have the repository acme/wbe"),
+		bad(`{ repositories = [{ repository = "acme/web", may = ["pushing"] }] }`, on, "`pushing` isn't something an agent may do"),
+		bad(`{ may = ["push"] }`, on, "`push` is something it may do in a repository"),
+		bad(`{ repositories = [{ repository = "acme/web" }, { repository = "acme/wbe" }] }`, on, "doesn't have the repository acme/wbe"),
 		bad(`{ hands_to = ["upgrades/fixer"] }`, on, "has no scope upgrades"),
 		bad(`{}`, `[{ agent = "fixr", schedule = { cron = "0 9 * * *" } }]`, "has no such agent"),
 		bad(`{}`, `[{ agent = "fixer" }]`, "This has 0: write one trigger for each"),
 		bad(`{}`, `[{ agent = "fixer", email = {}, aws_sns = {} }]`, "This has 2: write one trigger for each"),
-		bad(`{ repository = "web" }`, on, "must be owner/name"),
+		bad(`{ repositories = [{ repository = "web" }] }`, on, "must be owner/name"),
+		bad(`{ repository = "acme/web" }`, on, "repository"),
 		resource.TestStep{PlanOnly: true, Config: looks("fixr", `[{ script = "look", schedule = { cron = "0 9 * * *" } }]`),
 			ExpectError: regexp.MustCompile("(?s)[0-9]+: +look = \\{.*This scope has no agent `fixr`\\..*scripts\\[\"look\"\\]\\.calls")},
 		resource.TestStep{PlanOnly: true, Config: looks("fixer", `[{ script = "look", agent = "fixer", schedule = { cron = "0 9 * * *" } }]`),
@@ -220,8 +233,14 @@ resource "openconduit_scope" "bad" {
 		resource.TestStep{PlanOnly: true, ExpectError: words("Did you mean `claude-sonnet-5-5`?"), Config: scope(`{ model = "claude-sonet-5-5", instructions = terraform_data.later.id }`, on) + `
 resource "terraform_data" "later" {}
 `},
-		resource.TestStep{PlanOnly: true, ExpectNonEmptyPlan: true, Config: scope(`{ may = ["push"], repository = terraform_data.later.id }`, on) + `
+		resource.TestStep{PlanOnly: true, ExpectNonEmptyPlan: true, Config: scope(`{ repositories = [{ repository = terraform_data.later.id, may = ["push"] }] }`, `[{ agent = "fixer", pull_requests = {} }]`) + `
 resource "terraform_data" "later" {}
+`},
+		resource.TestStep{PlanOnly: true, ExpectNonEmptyPlan: true, Config: scope(`{ repositories = [for r in terraform_data.later[*].id : { repository = r }] }`, `[{ agent = "fixer", pull_requests = {} }]`) + `
+resource "terraform_data" "later" {}
+`},
+		resource.TestStep{PlanOnly: true, ExpectNonEmptyPlan: true, Config: scope(`{ repositories = terraform_data.later.output }`, `[{ agent = "fixer", pull_requests = {} }]`) + `
+resource "terraform_data" "later" { input = [{ repository = uuid(), may = ["push"] }] }
 `},
 		// Slack isn't connected: the plan is good, and applying says what to do.
 		resource.TestStep{Config: scope(`{}`, `[{ agent = "fixer", slack = { channel = "#help" } }]`),
@@ -310,6 +329,7 @@ func TestAnAPIsPathAsAnAttributes(t *testing.T) {
 	for want, at := range map[string][]any{
 		`agents["may"].model`:                  {"agents", "may", "model"},
 		`agents["a"].may`:                      {"agents", "a", "may", 1.0},
+		`agents["a"].repositories[1].may`:      {"agents", "a", "repositories", 1.0, "may", 0.0},
 		`agents["a"].secrets["NPM"]`:           {"agents", "a", "secrets", "NPM"},
 		`agents["a"].runner.memory_gb`:         {"agents", "a", "runner", "memoryGb"},
 		`triggers[2].pull_requests.authors`:    {"triggers", 2.0, "pullRequests", "authors", 0.0},

@@ -7,9 +7,8 @@ resource "openconduit_scope" "triage" {
   agents = {
     sorter = {
       model        = "claude-haiku-5-5"
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["comment"] }]
       instructions = "Say in a comment which part of the code the issue is about, and what's missing from it."
-      may          = ["comment"]
     }
   }
 

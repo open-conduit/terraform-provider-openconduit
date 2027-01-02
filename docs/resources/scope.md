@@ -30,12 +30,11 @@ resource "openconduit_scope" "upgrades" {
 
   agents = {
     fixer = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["push", "comment"] }]
       instructions = <<-EOT
         Fix what stops the pull request's checks from passing, and push it.
         If the upgrade isn't worth it, comment why, and leave it.
       EOT
-      may          = ["push", "comment"]
     }
   }
 
@@ -57,9 +56,8 @@ resource "openconduit_scope" "triage" {
   agents = {
     sorter = {
       model        = "claude-haiku-5-5"
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["comment"] }]
       instructions = "Say in a comment which part of the code the issue is about, and what's missing from it."
-      may          = ["comment"]
     }
   }
 
@@ -80,7 +78,7 @@ resource "openconduit_scope" "help" {
 
   agents = {
     answers = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository }]
       instructions = "Answer the question, from the code. Hand over anything that needs a change."
       hands_to     = ["${openconduit_scope.upgrades.scope_id}/fixer"]
     }
@@ -128,7 +126,7 @@ resource "openconduit_scope" "standup" {
 
   agents = {
     reporter = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository }]
       instructions = "Post what was merged since the last weekday, in five lines at most."
       posts_in     = ["#ops"]
     }
@@ -161,9 +159,8 @@ resource "openconduit_scope" "certificates" {
 
   agents = {
     fixer = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["push", "open_pull_requests"] }]
       instructions = "Find out why the certificate didn't renew, and open a pull request that fixes it."
-      may          = ["push", "open_pull_requests"]
     }
   }
 
@@ -200,9 +197,8 @@ resource "openconduit_scope" "alarms" {
 
   agents = {
     investigator = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["push", "open_pull_requests"] }]
       instructions = "Find what in the code set the alarm off. Open a pull request that fixes it."
-      may          = ["push", "open_pull_requests"]
     }
   }
 
@@ -255,12 +251,11 @@ resource "openconduit_scope" "deploys" {
 
   agents = {
     checker = {
-      repository = openconduit_github_repository.web.repository
-      playbook   = "docs/agents/deploys.md" # in the repository
-      may        = ["push"]
-      secrets    = { NPM_TOKEN = openconduit_secret.npm.name }
-      hosts      = ["registry.npmjs.org"]
-      runner     = { cpu = 2, memory_gb = 8 }
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["push"] }]
+      playbook     = "docs/agents/deploys.md" # in the repository
+      secrets      = { NPM_TOKEN = openconduit_secret.npm.name }
+      hosts        = ["registry.npmjs.org"]
+      runner       = { cpu = 2, memory_gb = 8 }
     }
   }
 
@@ -338,8 +333,8 @@ resource "openconduit_scope" "platform" {
 - `agents` (Attributes Map) The scope's agents, by name. (see [below for nested schema](#nestedatt--agents))
 - `at_once` (Number) How many of its agents run at once. Left out, as many as the workspace's plan allows.
 - `budgets` (Attributes List) What it may spend. Work over a budget waits. (see [below for nested schema](#nestedatt--budgets))
-- `can_file_issues_in` (Set of String) Other scopes whose repositories its agents may open issues and comment in, by ID. They need `open_issues` or `comment` too.
-- `can_read` (Set of String) Other scopes whose Work its agents may follow, by ID.
+- `can_file_issues_in` (Set of String) Other scopes whose repositories its agents may open issues and comment in, by ID. The agent needs each of those in its `repositories` too, with `open_issues` or `comment`.
+- `can_read` (Set of String) Other scopes whose Work its agents may follow, by ID. For one's issues and pull requests, the agent needs the repository in its `repositories` too.
 - `definition` (String) Instead of all the above: the whole scope as a JSON object (use `jsonencode`), without its `id`. It's what the daemon's own config has for a scope, such as `bindings`, `routes`, `extensions`, `authorization` and `secret_refs`. Name secrets (`stored:<name>`), never their values. For our own runner image, write `platform` as a runner's `image`: each release brings the new one.
 - `force` (Boolean) Whether changing or destroying the scope may cancel its Work that's still open. Until it's true, a change that would is refused, and says what it would take. Before a destroy, set it and apply first.
 - `name` (String) What people see the scope as.
@@ -362,15 +357,27 @@ Optional:
 - `hands_to` (Set of String) The agents it may hand work to, and hear back from: one of this scope's by name, or another scope's as `scope/agent`. The other one works with its own access, and gives none of it away.
 - `hosts` (Set of String) Hosts it uses besides its model's and GitHub's, declared on its runner. Runners reach any public address today, whether it's listed or not.
 - `instructions` (String) What it does, in your words: a string, or `file("…")`. `{number}` in it is the issue's or pull request's number.
-- `may` (Set of String) What it may do besides read. Each is a group: `comment`, `open_issues`, `close_issues`, `push`, `open_pull_requests`, `review`, `merge` or `ask_people` (it asks your team in the dashboard, and waits). Or a single operation, such as `github.workflow.run`. It has nothing you don't name, but for reading its repository and answering where it was asked.
+- `may` (Set of String) What it may do that isn't in a repository: `ask_people` (it asks your team in the dashboard, and waits), or a single operation of another service's. What it may do in a repository goes with that one, in `repositories`. It has nothing you don't name, but for reading its repositories and answering where it was asked.
 - `model` (String) The model, such as `claude-opus-5-6`, or one of OpenRouter's, such as `openai/gpt-6-luna`. Left out, it's Claude Sonnet 5.5, or Codex's own choice.
-- `playbook` (String) Instead of `instructions`: a file of them in the repository, such as `docs/agents/upgrades.md`, or `work-issue`, which works an issue until its pull request is merged.
+- `playbook` (String) Instead of `instructions`: a file of them in the first of its `repositories`, such as `docs/agents/upgrades.md`, or `work-issue`, which works an issue until its pull request is merged.
 - `posts_in` (Set of String) The Slack channels it may post in, by name (`#ops`) or ID. It can always answer in a thread that started it.
-- `repository` (String) The repository it works in, as `owner/name`: one of the workspace's. It may read all of it, its issues and its pull requests. With `push` in `may` it has a clone.
+- `repositories` (Attributes List) The repositories it may use, each with what it may do there. It can use no others, and no other agent has anything by this. It may read the code of each. It works in the first one: with `clone` or `push` there, it starts in a clone of it, and its triggers watch that one unless they name another. (see [below for nested schema](#nestedatt--agents--repositories))
 - `runner` (Attributes) Its runner's size. Left out, it's 1 vCPU and 8 GB with a clone, else 0.5 and 1. A plan with smaller runners gives it the plan's. (see [below for nested schema](#nestedatt--agents--runner))
 - `secrets` (Map of String) Variables its commands see, each with the name of the workspace's secret that has its value: `{ NPM_TOKEN = openconduit_secret.npm.name }`.
 - `timeout_minutes` (Number) How long one turn may take. Left out, an hour.
 - `tools` (Set of String) The MCP servers whose tools it has, by name. Add a server in the dashboard, under **MCP servers**.
+
+<a id="nestedatt--agents--repositories"></a>
+### Nested Schema for `agents.repositories`
+
+Required:
+
+- `repository` (String) The repository, as `owner/name`: one of the workspace's.
+
+Optional:
+
+- `may` (Set of String) What it may do there besides read. Each is a group: `comment`, `open_issues`, `close_issues`, `clone`, `push`, `open_pull_requests`, `review` or `merge`. Or a single operation, such as `github.pr.update-branch`. `clone` is for a repository it searches and doesn't change: it can clone it, and GitHub refuses a push. `push` is a clone it can push from. With neither, it reads a file or runs a search at a time, with no clone to wait for.
+
 
 <a id="nestedatt--agents--runner"></a>
 ### Nested Schema for `agents.runner`
@@ -462,7 +469,7 @@ Optional:
 
 - `authors` (Set of String) Only issues by these people or bots, by GitHub login. Left out, it's your team's.
 - `labels` (Set of String) Only an issue with any of these labels.
-- `repository` (String) The repository, if it isn't the agent's or the script's.
+- `repository` (String) The repository, if it isn't the agent's first or the script's. An agent has to have it in its `repositories`.
 
 
 <a id="nestedatt--triggers--pull_requests"></a>
@@ -472,7 +479,7 @@ Optional:
 
 - `authors` (Set of String) Only pull requests by these people or bots, by GitHub login, such as `dependabot[bot]`. Left out, it's your team's.
 - `drafts` (Boolean) Whether a draft starts it. Left out, a draft waits until it's ready for review.
-- `repository` (String) The repository, if it isn't the agent's or the script's.
+- `repository` (String) The repository, if it isn't the agent's first or the script's. An agent has to have it in its `repositories`.
 
 
 <a id="nestedatt--triggers--schedule"></a>

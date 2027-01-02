@@ -30,17 +30,22 @@ func (f *fakeAPI) problemsOf(ws *fakeWorkspace, spec map[string]any, expected cl
 			say("error", "There's no model called `claude-sonet-5-5`. Did you mean `claude-sonnet-5-5`?", "agents", name, "model")
 		}
 		may, _ := agent["may"].([]any)
-		for i, m := range may {
-			if m == "pushing" {
-				say("error", "`pushing` isn't something an agent may do.", "agents", name, "may", i)
-			}
-			if m == "push" && agent["repository"] == nil {
-				say("error", "`push` needs a `repository`.", "agents", name, "may")
-			}
+		if slices.Contains(may, any("push")) {
+			say("error", "`push` is something it may do in a repository.", "agents", name, "may")
 		}
-		repository, _ := agent["repository"].(string)
-		if ws != nil && repository != "" && ws.repos[repository] == nil && !slices.Contains(expected.Repositories, repository) {
-			say("error", "This workspace doesn't have the repository "+repository+".", "agents", name, "repository")
+		repositories, _ := agent["repositories"].([]any)
+		for i, r := range repositories {
+			one, _ := r.(map[string]any)
+			may, _ := one["may"].([]any)
+			for n, m := range may {
+				if m == "pushing" {
+					say("error", "`pushing` isn't something an agent may do.", "agents", name, "repositories", i, "may", n)
+				}
+			}
+			repository, _ := one["repository"].(string)
+			if ws != nil && repository != "" && ws.repos[repository] == nil && !slices.Contains(expected.Repositories, repository) {
+				say("error", "This workspace doesn't have the repository "+repository+".", "agents", name, "repositories", i, "repository")
+			}
 		}
 		handsTo, _ := agent["handsTo"].([]any)
 		for i, to := range handsTo {
@@ -68,6 +73,8 @@ func (f *fakeAPI) problemsOf(ws *fakeWorkspace, spec map[string]any, expected cl
 		trigger, _ := t.(map[string]any)
 		if agent, ok := trigger["agent"].(string); ok && agents[agent] == nil {
 			say("error", "This scope has no such agent.", "triggers", i, "agent")
+		} else if one, _ := agents[agent].(map[string]any); trigger["pullRequests"] != nil && one["repositories"] == nil {
+			say("error", "Say which repository.", "triggers", i, "pullRequests")
 		}
 		if trigger["slack"] != nil && ws != nil && ws.team == "" {
 			say("connect", "Slack isn't connected to this workspace yet.", "triggers", i, "slack", "channel")

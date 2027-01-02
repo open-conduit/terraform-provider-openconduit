@@ -6,9 +6,8 @@ resource "openconduit_scope" "alarms" {
 
   agents = {
     investigator = {
-      repository   = openconduit_github_repository.web.repository
+      repositories = [{ repository = openconduit_github_repository.web.repository, may = ["push", "open_pull_requests"] }]
       instructions = "Find what in the code set the alarm off. Open a pull request that fixes it."
-      may          = ["push", "open_pull_requests"]
     }
   }
 

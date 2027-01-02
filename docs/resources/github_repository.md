@@ -45,7 +45,7 @@ resource "openconduit_github_repository" "shared" {
 ### Optional
 
 - `force` (Boolean) Whether taking the repository out, or turning a starter off, may cancel Work that's still open, and take what else was set up for the repository. Until it's true, a change that would is refused, and says what it would take. Before a destroy, set it and apply first.
-- `readable_repositories` (Set of String) Which of the workspace's other repositories agents on this one may read, as `owner/name`, for a private submodule or dependency. Anyone who can start an agent here can have it show them what's there. Name one Terraform manages by its resource, so that it's added first. An empty list is none. Left out, it stays as it is.
+- `readable_repositories` (Set of String) Which of the workspace's other repositories our agents on this one may read, as `owner/name`, for a private submodule or dependency: the starters', Slack's and Email's. An agent in an `openconduit_scope` isn't given these: it reads the ones in its own `repositories`. Anyone who can start one of ours here can have it show them what's there. Name one Terraform manages by its resource, so that it's added first. An empty list is none. Left out, it stays as it is.
 - `reviewed_authors` (Set of String) Whose pull requests `pr-review` takes besides your team's, by GitHub login, such as `dependabot[bot]`. An empty list is none. Left out, it stays as it is.
 - `starters` (Set of String) The starters that are on: `issue-to-pr` turns issues into pull requests, `pr-review` reviews pull requests, `ci-fixer` files an issue when the default branch fails its checks, for `issue-to-pr` to fix, and `scheduled-job` writes a triage note every Monday. An empty list is none. Left out, it stays as it is.
 
