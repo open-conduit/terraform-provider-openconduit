@@ -222,7 +222,9 @@ resource "openconduit_scope" "bad" {
 		bad(`{}`, `[{ agent = "fixer" }]`, "This has 0: write one trigger for each"),
 		bad(`{}`, `[{ agent = "fixer", email = {}, aws_sns = {} }]`, "This has 2: write one trigger for each"),
 		bad(`{ repositories = [{ repository = "web" }] }`, on, "must be owner/name"),
-		bad(`{ repository = "acme/web" }`, on, "repository"),
+		// As 0.5 had it, with its value known or not.
+		bad(`{ repository = "acme/web" }`, on, `agents["fixer"].repository`),
+		bad(`{ repository = openconduit_github_repository.web.id, may = ["push"] }`, on, "Write `repositories` instead"),
 		resource.TestStep{PlanOnly: true, Config: looks("fixr", `[{ script = "look", schedule = { cron = "0 9 * * *" } }]`),
 			ExpectError: regexp.MustCompile("(?s)[0-9]+: +look = \\{.*This scope has no agent `fixr`\\..*scripts\\[\"look\"\\]\\.calls")},
 		resource.TestStep{PlanOnly: true, Config: looks("fixer", `[{ script = "look", agent = "fixer", schedule = { cron = "0 9 * * *" } }]`),
@@ -317,6 +319,37 @@ func TestAScopeThatIsThereAlready(t *testing.T) {
 	ws.short = map[string]*fakeScope{"upgrades": {spec: map[string]any{"name": "Theirs", "agents": map[string]any{}, "triggers": []any{}}}}
 	resource.UnitTest(t, stepsCase(f,
 		resource.TestStep{Config: scopeConfig(f, ws, upgradesScope), ExpectError: words("import it (terraform import")},
+	))
+}
+
+// A scope 0.5 made has its agent's one `repository`, which the API still takes.
+func TestAScopeFromBeforeRepositories(t *testing.T) {
+	t.Parallel()
+	f := newFakeAPI(t)
+	ws := scopesWorkspace(f)
+	config := scopeConfig(f, ws, upgradesScope)
+	resource.UnitTest(t, stepsCase(f,
+		resource.TestStep{Config: config},
+		resource.TestStep{
+			PreConfig: func() {
+				fixer := ws.short["upgrades"].spec["agents"].(map[string]any)["fixer"].(map[string]any)
+				delete(fixer, "repositories")
+				fixer["repository"], fixer["may"] = "acme/web", []any{"comment", "push"}
+			},
+			Config: config,
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("openconduit_scope.upgrades", plancheck.ResourceActionUpdate),
+				differsAt("openconduit_scope.upgrades", "agents"),
+			}},
+			Check: func(*terraform.State) error {
+				fixer := ws.short["upgrades"].spec["agents"].(map[string]any)["fixer"].(map[string]any)
+				if fixer["repository"] != nil || fixer["may"] != nil || fixer["repositories"] == nil {
+					return fmt.Errorf("still has the old form: %v", fixer)
+				}
+				return nil
+			},
+		},
+		resource.TestStep{Config: config, ConfigPlanChecks: noChanges},
 	))
 }
 

@@ -82,6 +82,21 @@ func text(description string, checks ...validator.String) schema.StringAttribute
 		Validators: append([]validator.String{stringvalidator.LengthAtLeast(1)}, checks...)}
 }
 
+// gone refuses an attribute that another has replaced, and says which. Without
+// the attribute Terraform would say nothing: it drops what an object in a map
+// has that the schema doesn't, so the agent would quietly lose its repository.
+type gone struct{ summary, detail string }
+
+func (g gone) Description(context.Context) string         { return g.summary }
+func (g gone) MarkdownDescription(context.Context) string { return g.summary }
+
+func (g gone) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if !req.ConfigValue.IsNull() {
+		// Terraform shows the resource's first line, which doesn't say whose it is.
+		resp.Diagnostics.AddAttributeError(req.Path, g.summary, g.detail+"\n\n"+req.Path.String())
+	}
+}
+
 func needed(a schema.StringAttribute) schema.StringAttribute {
 	a.Optional, a.Required = false, true
 	return a
@@ -101,6 +116,10 @@ func (r *scopeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				"may": textSet("What it may do there besides read. Each is a group: `comment`, `open_issues`, `close_issues`, `clone`, `push`, `open_pull_requests`, `review` or `merge`. Or a single operation, such as `github.pr.update-branch`. " +
 					"`clone` is for a repository it searches and doesn't change: it can clone it, and GitHub refuses a push. `push` is a clone it can push from. With neither, it reads a file or runs a search at a time, with no clone to wait for."),
 			}}},
+		"repository": text("Until 0.6, the one repository it worked in. Write `repositories` instead: this is refused.", gone{"Write `repositories` instead",
+			"An agent now lists the repositories it may use, each with what it may do there. In place of `repository`, write:\n\n" +
+				"  repositories = [{ repository = \"acme/web\", may = [\"comment\"] }]\n\n" +
+				"with your repository, and what the agent's own `may` lets it do there. Only what isn't in a repository, such as `ask_people`, stays in the agent's own `may`."}),
 		"instructions": text("What it does, in your words: a string, or `file(\"…\")`. `{number}` in it is the issue's or pull request's number."),
 		"playbook":     text("Instead of `instructions`: a file of them in the first of its `repositories`, such as `docs/agents/upgrades.md`, or `work-issue`, which works an issue until its pull request is merged."),
 		"may":          textSet("What it may do that isn't in a repository: `ask_people` (it asks your team in the dashboard, and waits), or a single operation of another service's. What it may do in a repository goes with that one, in `repositories`. It has nothing you don't name, but for reading its repositories and answering where it was asked."),

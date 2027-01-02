@@ -362,6 +362,7 @@ Optional:
 - `playbook` (String) Instead of `instructions`: a file of them in the first of its `repositories`, such as `docs/agents/upgrades.md`, or `work-issue`, which works an issue until its pull request is merged.
 - `posts_in` (Set of String) The Slack channels it may post in, by name (`#ops`) or ID. It can always answer in a thread that started it.
 - `repositories` (Attributes List) The repositories it may use, each with what it may do there. It can use no others, and no other agent has anything by this. It may read the code of each. It works in the first one: with `clone` or `push` there, it starts in a clone of it, and its triggers watch that one unless they name another. (see [below for nested schema](#nestedatt--agents--repositories))
+- `repository` (String) Until 0.6, the one repository it worked in. Write `repositories` instead: this is refused.
 - `runner` (Attributes) Its runner's size. Left out, it's 1 vCPU and 8 GB with a clone, else 0.5 and 1. A plan with smaller runners gives it the plan's. (see [below for nested schema](#nestedatt--agents--runner))
 - `secrets` (Map of String) Variables its commands see, each with the name of the workspace's secret that has its value: `{ NPM_TOKEN = openconduit_secret.npm.name }`.
 - `timeout_minutes` (Number) How long one turn may take. Left out, an hour.
